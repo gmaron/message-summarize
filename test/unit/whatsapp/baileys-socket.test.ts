@@ -22,6 +22,10 @@ const made = vi.hoisted(() => ({
   updates: [] as unknown[],
   /** What `updateMediaMessage` answers. */
   updateImpl: (async () => ({})) as (message: unknown) => Promise<unknown>,
+  /** What Baileys' lookup of the current WhatsApp Web version answers (it never throws: it falls back itself). */
+  latest: { version: [2, 3000, 1056685290], isLatest: true } as { version: number[]; isLatest: boolean },
+  /** Options given to that lookup. */
+  latestOptions: [] as unknown[],
 }))
 vi.mock('baileys', async (importOriginal) => {
   const actual = await importOriginal<typeof import('baileys')>()
@@ -77,7 +81,11 @@ vi.mock('baileys', async (importOriginal) => {
     made.downloads.push(args)
     return 'the stream'
   }
-  return { ...actual, default: makeWASocket, makeWASocket, downloadContentFromMessage }
+  const fetchLatestWaWebVersion = async (options: unknown) => {
+    made.latestOptions.push(options)
+    return made.latest
+  }
+  return { ...actual, default: makeWASocket, makeWASocket, downloadContentFromMessage, fetchLatestWaWebVersion }
 })
 
 const DESCRIPTOR = {
@@ -87,9 +95,8 @@ const DESCRIPTOR = {
   fileLength: 10,
 }
 
-const { BAILEYS_SOCKET_OPTIONS, REUPLOAD_ANSWER_TIMEOUT_MS, baileysSocketFactory } = await import(
-  '../../../src/infrastructure/whatsapp/baileys-socket.js'
-)
+const { BAILEYS_SOCKET_OPTIONS, REUPLOAD_ANSWER_TIMEOUT_MS, baileysSocketFactory, WA_VERSION_TIMEOUT_MS } =
+  await import('../../../src/infrastructure/whatsapp/baileys-socket.js')
 
 const dirs: string[] = []
 beforeEach(() => {
@@ -104,6 +111,8 @@ afterEach(() => {
   made.ended.length = 0
   made.updates.length = 0
   made.updateImpl = async () => ({})
+  made.latest = { version: [2, 3000, 1056685290], isLatest: true }
+  made.latestOptions.length = 0
   vi.useRealTimers()
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
@@ -137,6 +146,21 @@ describe('the Baileys socket configuration (RF-16, RNF-17)', () => {
     expect(on.options.logger).toBe(off.options.logger)
     // The constant itself is not touched by the opt-in.
     expect(BAILEYS_SOCKET_OPTIONS.syncFullHistory).toBe(false)
+  })
+
+  it('announces the current WhatsApp Web version, since WhatsApp turns away an older client (405)', async () => {
+    const { options } = await create()
+    expect(options.version).toEqual([2, 3000, 1056685290])
+    // The lookup has a time limit, so a slow answer never holds the connection back.
+    expect(made.latestOptions).toHaveLength(1)
+    expect((made.latestOptions[0] as { signal?: unknown }).signal).toBeInstanceOf(AbortSignal)
+    expect(WA_VERSION_TIMEOUT_MS).toBe(10_000)
+  })
+
+  it("connects with Baileys' own version when the current one cannot be found", async () => {
+    made.latest = { version: [2, 3000, 1], isLatest: false }
+    const { options } = await create()
+    expect('version' in options).toBe(false)
   })
 
   it('opens an audio with no download context, so an expired media is never re-requested from the sender (RNF-17)', async () => {

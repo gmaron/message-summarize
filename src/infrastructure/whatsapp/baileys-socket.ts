@@ -6,6 +6,8 @@ import makeWASocket, {
   Browsers,
   DEF_MEDIA_HOST,
   downloadContentFromMessage,
+  fetchLatestWaWebVersion,
+  type WAVersion,
 } from 'baileys'
 import { loadSecureAuthState } from './auth-state.js'
 import type { AudioReuploadRequest, SocketFactory, WhatsAppSocket } from './connection.js'
@@ -40,6 +42,19 @@ export const BAILEYS_SOCKET_OPTIONS = {
   markOnlineOnConnect: false,
   syncFullHistory: false,
 } as const
+
+/** How long to wait for WhatsApp Web's current version before connecting with the one built into Baileys. */
+export const WA_VERSION_TIMEOUT_MS = 10_000
+
+/**
+ * The version of WhatsApp Web the socket announces. WhatsApp closes the connection (code 405) of a client older than
+ * its minimum, and the version built into Baileys falls behind within weeks, so each connection asks for the current
+ * one. When that answer does not come (no network, a page that changed), Baileys' own version is used, as before.
+ */
+export async function currentWaWebVersion(): Promise<WAVersion | undefined> {
+  const { version, isLatest } = await fetchLatestWaWebVersion({ signal: AbortSignal.timeout(WA_VERSION_TIMEOUT_MS) })
+  return isLatest ? version : undefined
+}
 
 /** Browser name shown in "linked devices" on the phone. */
 const BROWSER = Browsers.macOS('message-summarize')
@@ -158,10 +173,12 @@ async function storedLid(state: AuthenticationState, pn: string): Promise<string
 
 export const baileysSocketFactory: SocketFactory = async ({ authDir, fullHistory }) => {
   const { state, saveCreds, settle } = await loadSecureAuthState(authDir)
+  const version = await currentWaWebVersion()
   const socket = makeWASocket({
     auth: state,
     logger: silentLogger,
     browser: BROWSER,
+    ...(version !== undefined ? { version } : {}),
     ...BAILEYS_SOCKET_OPTIONS,
     // Only the opt-in of the account (`fullHistoryOnLink`) turns this on.
     ...(fullHistory === true ? { syncFullHistory: true } : {}),
