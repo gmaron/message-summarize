@@ -71,7 +71,7 @@
     "vitest": "5.1.0"
   },
   "dependencies": {
-    "baileys": "7.0.0-rc14",
+    "baileys": "7.0.0",
     "croner": "11.0.1",
     "qrcode": "1.5.4",
     "sharp": "file:vendor/sharp-stub"

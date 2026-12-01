@@ -26,12 +26,23 @@ const made = vi.hoisted(() => ({
   latest: { version: [2, 3000, 1056685290], isLatest: true } as { version: number[]; isLatest: boolean },
   /** Options given to that lookup. */
   latestOptions: [] as unknown[],
+  /** The fake WebSocket of each socket made, to emit raw stanzas on. */
+  ws: [] as import('node:events').EventEmitter[],
+  /** Nodes given to `sendNode` (only the request for the next offline batch may use it). */
+  nodes: [] as unknown[],
 }))
 vi.mock('baileys', async (importOriginal) => {
   const actual = await importOriginal<typeof import('baileys')>()
+  const { EventEmitter } = await import('node:events')
   const makeWASocket = (options: Record<string, unknown>) => {
     made.options.push(options)
+    const ws = new EventEmitter()
+    made.ws.push(ws)
     return {
+      ws,
+      sendNode: async (node: unknown) => {
+        made.nodes.push(node)
+      },
       ev: {
         on: (...args: unknown[]) => void made.events.push(['on', ...args]),
         off: (...args: unknown[]) => void made.events.push(['off', ...args]),
@@ -113,6 +124,8 @@ afterEach(() => {
   made.updateImpl = async () => ({})
   made.latest = { version: [2, 3000, 1056685290], isLatest: true }
   made.latestOptions.length = 0
+  made.ws.length = 0
+  made.nodes.length = 0
   vi.useRealTimers()
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
@@ -155,6 +168,26 @@ describe('the Baileys socket configuration (RF-16, RNF-17)', () => {
     expect(made.latestOptions).toHaveLength(1)
     expect((made.latestOptions[0] as { signal?: unknown }).signal).toBeInstanceOf(AbortSignal)
     expect(WA_VERSION_TIMEOUT_MS).toBe(10_000)
+  })
+
+  it('keeps asking for the next offline batch until the end mark, since Baileys asks for one only (RNF-17)', async () => {
+    vi.useFakeTimers()
+    await create()
+    const ws = made.ws[0]
+    if (ws === undefined) throw new Error('no ws')
+    const batch = { tag: 'ib', attrs: {}, content: [{ tag: 'offline_batch', attrs: { count: '100' } }] }
+    ws.emit('CB:ib,,offline_preview', {})
+    for (let i = 0; i < 100; i++) ws.emit('frame', { tag: 'message', attrs: { offline: '1' } })
+    expect(made.nodes).toEqual([batch])
+    // A live stanza (no offline mark) does not count as part of the batch.
+    ws.emit('frame', { tag: 'message', attrs: {} })
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(made.nodes).toEqual([batch, batch])
+    ws.emit('CB:ib,,offline', {})
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(made.nodes).toHaveLength(2)
+    // Nothing else of the full socket was used to send.
+    expect(made.sent).toEqual([])
   })
 
   it("connects with Baileys' own version when the current one cannot be found", async () => {

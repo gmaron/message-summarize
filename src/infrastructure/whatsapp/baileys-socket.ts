@@ -13,6 +13,7 @@ import { loadSecureAuthState } from './auth-state.js'
 import type { AudioReuploadRequest, SocketFactory, WhatsAppSocket } from './connection.js'
 import { normalizeJid, selfChatJid } from './jid.js'
 import { type AudioDescriptor, isSafeDirectPath, mediaKindOfMimetype } from './media.js'
+import { makeOfflineBatchPuller, OFFLINE_BATCH_SIZE } from './offline-batches.js'
 import type {
   WaChat,
   WaContact,
@@ -171,6 +172,32 @@ async function storedLid(state: AuthenticationState, pn: string): Promise<string
   return typeof lidUser === 'string' && lidUser !== '' ? `${lidUser}@lid` : null
 }
 
+/**
+ * The ONLY use of `sendNode` in the adapter (RNF-17): asks WhatsApp for the next batch of the offline queue, the same
+ * request Baileys sends once after the preview. It carries no message, receipt or presence, and goes to the server.
+ */
+async function requestOfflineBatch(socket: BaileysSocket): Promise<void> {
+  await socket.sendNode({
+    tag: 'ib',
+    attrs: {},
+    content: [{ tag: 'offline_batch', attrs: { count: String(OFFLINE_BATCH_SIZE) } }],
+  })
+}
+
+/**
+ * Baileys asks for one batch of the offline queue and never for the next, so with more than one batch pending nothing
+ * else arrives, live messages included (see offline-batches.ts). This keeps asking until the end mark.
+ */
+function pullWholeOfflineQueue(socket: BaileysSocket): void {
+  const puller = makeOfflineBatchPuller({ request: () => requestOfflineBatch(socket) })
+  socket.ws.on('CB:ib,,offline_preview', () => puller.onPreview())
+  socket.ws.on('CB:ib,,offline', () => puller.stop())
+  socket.ws.on('close', () => puller.stop())
+  socket.ws.on('frame', (frame: { attrs?: Record<string, unknown> }) => {
+    if (frame?.attrs?.offline !== undefined) puller.onOfflineStanza()
+  })
+}
+
 export const baileysSocketFactory: SocketFactory = async ({ authDir, fullHistory }) => {
   const { state, saveCreds, settle } = await loadSecureAuthState(authDir)
   const version = await currentWaWebVersion()
@@ -183,6 +210,7 @@ export const baileysSocketFactory: SocketFactory = async ({ authDir, fullHistory
     // Only the opt-in of the account (`fullHistoryOnLink`) turns this on.
     ...(fullHistory === true ? { syncFullHistory: true } : {}),
   })
+  pullWholeOfflineQueue(socket)
   // A real wrapper, not a cast: the full Baileys socket (with its send methods) never leaves this function.
   const narrow: WhatsAppSocket = {
     ev: {
