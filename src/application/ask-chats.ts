@@ -1,6 +1,7 @@
 import { type AskHint, matchAskHints } from '../domain/ask-hints.js'
 import { type AskSelection, isUsefulMessage, lastUsefulOwn, pickUnanswered } from '../domain/ask-selection.js'
 import {
+  ASK_EXTRACT_ATTEMPTS,
   ASK_EXTRACT_CONCURRENCY,
   ASK_MAX_TOTAL_CHARS,
   ASK_PART_CHARS,
@@ -270,31 +271,41 @@ export function createAskChats(deps: AskChatsDeps): AskChats {
     let firstFailure: AnswerFailureClass | null = null
     request.onProgress?.({ phase: 'reading', done, total: parts.length })
     const extractPrompt = texts.extractPrompt({ ownerName, unansweredOnly })
+    let calls = 0
     const extracts = await mapWithConcurrency(parts, concurrency, async (part, index) => {
-      // One failed part fails the request: no new call is started after it (those already running finish).
-      if (firstFailure !== null) return null
-      const result = await callAnswerer(answerer, {
+      const extractRequest = {
         systemPrompt: extractPrompt,
         input: texts.extractInput({ period, question, part: index + 1, parts: parts.length, messages: part }),
-      })
-      if (!result.ok) {
-        firstFailure ??= result.failure
-        return null
+      }
+      let extract: { text: string; provider: string } | null = null
+      // A part that comes back with nothing is read once more: a model can skim a long part and answer "nothing" when
+      // it does hold what was asked, and a lost part is a lost answer.
+      for (let attempt = 0; attempt < ASK_EXTRACT_ATTEMPTS; attempt++) {
+        // One failed part fails the request: no new call is started after it (those already running finish).
+        if (firstFailure !== null) return null
+        calls += 1
+        const result = await callAnswerer(answerer, extractRequest)
+        if (!result.ok) {
+          firstFailure ??= result.failure
+          return null
+        }
+        extract = result
+        if (!isNothing(result.text)) break
       }
       done += 1
       request.onProgress?.({ phase: 'reading', done, total: parts.length })
-      return result
+      return extract
     })
     if (firstFailure !== null) return failed(firstFailure)
     const useful = extracts.flatMap((e) => (e === null || isNothing(e.text) ? [] : [e.text]))
     // Nothing found in any part: there is nothing to merge, so no final call is made.
-    if (useful.length === 0) return report(texts.nothingFound, extracts[0]?.provider ?? 'unknown', parts.length)
+    if (useful.length === 0) return report(texts.nothingFound, extracts[0]?.provider ?? 'unknown', calls)
     request.onProgress?.({ phase: 'writing', done: parts.length, total: parts.length })
     const final = await callAnswerer(answerer, {
       systemPrompt,
       input: texts.mergeInput({ period, question, extracts: useful }),
     })
-    return final.ok ? report(final.text, final.provider, parts.length + 1) : failed(final.failure)
+    return final.ok ? report(final.text, final.provider, calls + 1) : failed(final.failure)
   }
 }
 

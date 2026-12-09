@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Answerer, AnswerRequest } from '../../../src/application/ports/answerer.js'
+import { GEMINI_ANSWER_THINKING_BUDGET } from '../../../src/infrastructure/llm/api/gemini-summarizer.js'
 import {
   AnthropicSummarizer,
   claudeArgs,
@@ -10,7 +11,7 @@ import {
   OpenAiCompatibleSummarizer,
   PROMPT_PLACEHOLDER,
 } from '../../../src/infrastructure/llm/index.js'
-import { NO_WAIT } from '../../contract/summarizer.contract.js'
+import { NO_WAIT, REQUEST as SUMMARIZE_REQUEST, VALID_SUMMARY } from '../../contract/summarizer.contract.js'
 import { type FakeServer, startFakeServer } from '../../support/fake-http-server.js'
 
 const REQUEST: AnswerRequest = { systemPrompt: 'SYSTEM', input: 'INPUT' }
@@ -90,6 +91,28 @@ describe('the request of an answer asks for free text', () => {
     const config = sent.generationConfig
     expect(config.responseMimeType).toBeUndefined()
     expect(config.responseJsonSchema).toBeUndefined()
+  })
+
+  it('gemini: a 2.5 model gets a reasoning budget for a free answer, inside the output limit; other models do not', async () => {
+    const configOf = async (model: string, free: boolean) => {
+      const reply = free
+        ? { candidates: [{ content: { parts: [{ text: 'x' }] } }] }
+        : { candidates: [{ content: { parts: [{ text: JSON.stringify(VALID_SUMMARY) }] } }] }
+      const server = await open(JSON.stringify(reply))
+      const gemini = new GeminiSummarizer({ model, baseUrl: server.baseUrl, apiKey: 'k', retryClock: NO_WAIT })
+      await (free ? gemini.answer(REQUEST) : gemini.summarize(SUMMARIZE_REQUEST))
+      const sent = server.seen[0]?.json as { generationConfig: Record<string, unknown> } | undefined
+      return sent?.generationConfig ?? {}
+    }
+    for (const model of ['gemini-2.5-flash', 'gemini-2.5-pro', 'models/gemini-2.5-flash-lite']) {
+      const config = await configOf(model, true)
+      expect(config.thinkingConfig).toEqual({ thinkingBudget: GEMINI_ANSWER_THINKING_BUDGET })
+      expect(GEMINI_ANSWER_THINKING_BUDGET).toBeLessThan(config.maxOutputTokens as number)
+    }
+    for (const model of ['gemini-2.0-flash', 'gemini-3-pro-preview', 'm'])
+      expect((await configOf(model, true)).thinkingConfig).toBeUndefined()
+    // The digest keeps its JSON call as it was.
+    expect((await configOf('gemini-2.5-flash', false)).thinkingConfig).toBeUndefined()
   })
 
   it('openai-compatible: no response format and no schema in the system prompt, in any mode', async () => {

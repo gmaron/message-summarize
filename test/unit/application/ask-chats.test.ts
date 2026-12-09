@@ -799,9 +799,10 @@ describe('AskChats: a request too big for one call', () => {
     big(source)
     const progress: AskProgress[] = []
     const result = await run(request({ onProgress: (p) => progress.push(p) }))
-    expect(answerer.calls).toHaveLength(4)
+    // The part that had nothing is read twice.
+    expect(answerer.calls).toHaveLength(5)
     const extracts = answerer.calls.filter((c) => c.systemPrompt.includes('ONE PART'))
-    expect(extracts).toHaveLength(3)
+    expect(extracts).toHaveLength(4)
     expect(extracts[0]?.input).toMatch(/Part 1 of 3/)
     expect(answerer.maxInFlight).toBeLessThanOrEqual(3)
     expect(answerer.maxInFlight).toBeGreaterThan(1)
@@ -812,7 +813,7 @@ describe('AskChats: a request too big for one call', () => {
     expect(final?.input).not.toContain('NOTHING')
     expect(final?.input).toContain('Request: who asked me for money?')
     expect(final?.systemPrompt).toContain('You are the assistant')
-    expect(result.ok && result.value).toMatchObject({ answer: 'FINAL', provider: 'final-provider', parts: 3, calls: 4 })
+    expect(result.ok && result.value).toMatchObject({ answer: 'FINAL', provider: 'final-provider', parts: 3, calls: 5 })
     expect(progress.map((p) => `${p.phase}:${p.done}/${p.total}`)).toEqual([
       'reading:0/3',
       'reading:1/3',
@@ -845,13 +846,50 @@ describe('AskChats: a request too big for one call', () => {
     expect(result.ok && result.value.provider).toBe('reader')
   })
 
-  it('does not make the final call when no part had anything', async () => {
+  it('RF-76: reads a part that came back with nothing once more, and keeps what the second reading found', async () => {
+    const seen = new Map<string, number>()
+    const answerer = new FakeAnswerer(false, (r) => {
+      if (!r.systemPrompt.includes('ONE PART')) return { ok: true, text: 'FINAL', provider: 'p' }
+      const times = (seen.get(r.input) ?? 0) + 1
+      seen.set(r.input, times)
+      // Part 1 finds something at once; part 2 only on its second reading.
+      if (r.input.includes('Part 1 of 2')) return { ok: true, text: 'found in one', provider: 'p' }
+      return { ok: true, text: times === 1 ? 'NOTHING' : 'found in two', provider: 'p' }
+    })
+    const { source, run } = setup({ answerer })
+    big(source, 2)
+    const progress: AskProgress[] = []
+    const result = await run(request({ onProgress: (p) => progress.push(p) }))
+    const extracts = answerer.calls.filter((c) => c.systemPrompt.includes('ONE PART'))
+    expect(extracts.map((c) => c.input.match(/Part \d of 2/)?.[0])).toEqual([
+      'Part 1 of 2',
+      'Part 2 of 2',
+      'Part 2 of 2',
+    ])
+    const final = answerer.calls.find((c) => !c.systemPrompt.includes('ONE PART'))
+    expect(final?.input).toContain('found in one')
+    expect(final?.input).toContain('found in two')
+    expect(result.ok && result.value).toMatchObject({ answer: 'FINAL', parts: 2, calls: 4 })
+    // A second reading does not count as another part read.
+    expect(progress.filter((p) => p.phase === 'reading').map((p) => p.done)).toEqual([0, 1, 2])
+  })
+
+  it('RF-76: a part is read at most twice, and a failure on the second reading fails the request', async () => {
+    const failing = new FakeAnswerer(false, (_r, call) =>
+      call === 2 ? { ok: false, error: 'x' } : { ok: true, text: 'NOTHING', provider: 'p' },
+    )
+    const one = setup({ answerer: failing })
+    big(one.source, 2)
+    expect(await one.run(request())).toEqual(err({ kind: 'answerFailed', failure: 'other' }))
+  })
+
+  it('does not make the final call when no part had anything, after reading each part twice', async () => {
     const answerer = new FakeAnswerer(false, () => ({ ok: true, text: ' nothing. ', provider: 'p' }))
     const { source, run } = setup({ answerer })
     big(source, 2)
     const result = await run(request())
-    expect(answerer.calls).toHaveLength(2)
-    expect(result.ok && result.value.answer).toBe(texts.nothingFound)
+    expect(answerer.calls).toHaveLength(4)
+    expect(result.ok && result.value).toMatchObject({ answer: texts.nothingFound, calls: 4 })
   })
 
   it('fails when an extract fails, or when the final call does', async () => {

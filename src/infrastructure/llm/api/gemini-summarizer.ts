@@ -7,6 +7,16 @@ import { parseRetryInfoDelay } from './rate-limit-retry.js'
 
 export const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com'
 
+/**
+ * Reasoning tokens a free answer of a Gemini 2.5 model may use. Left to itself, 2.5 Flash does not reason over a long
+ * request and answers "nothing" in a second or two even when the chats hold what was asked; with a budget it reads
+ * them. The budget counts inside `maxOutputTokens`, which leaves room for the answer.
+ */
+export const GEMINI_ANSWER_THINKING_BUDGET = 4096
+
+/** The 2.5 family takes `thinkingConfig.thinkingBudget`; older models reject it and newer ones reason on their own. */
+const takesThinkingBudget = (model: string): boolean => /^(models\/)?gemini-2\.5-/.test(model)
+
 export interface GeminiOptions extends ApiCommonOptions {
   /** Default https://generativelanguage.googleapis.com. It exists for tests; the product contacts that host only (RNF-01). */
   readonly baseUrl?: string
@@ -50,7 +60,12 @@ export class GeminiSummarizer implements Summarizer, Answerer {
           systemInstruction: { parts: [{ text: prompt.system }] },
           contents: [{ role: 'user', parts: [{ text: prompt.user }] }],
           generationConfig: free
-            ? { maxOutputTokens: ANSWER_MAX_TOKENS }
+            ? {
+                maxOutputTokens: ANSWER_MAX_TOKENS,
+                ...(takesThinkingBudget(this.options.model)
+                  ? { thinkingConfig: { thinkingBudget: GEMINI_ANSWER_THINKING_BUDGET } }
+                  : {}),
+              }
             : { responseMimeType: 'application/json', responseJsonSchema: STRICT_SUMMARY_JSON_SCHEMA },
         },
       }),
