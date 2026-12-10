@@ -8,6 +8,8 @@ export const ASK_PART_CHARS = 150_000
 export const ASK_MAX_TOTAL_CHARS = 1_200_000
 /** How many extract calls run at once when the text is read in parts. */
 export const ASK_EXTRACT_CONCURRENCY = 3
+/** Times a part is read when it comes back with nothing: once more, since a model may skim a long part (RF-76). */
+export const ASK_EXTRACT_ATTEMPTS = 2
 /** Messages that were already answered (or read) shown before what is pending, to understand what is talked about. */
 export const ASK_CONTEXT_MESSAGES = 3
 
