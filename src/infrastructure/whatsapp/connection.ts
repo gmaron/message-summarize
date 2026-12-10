@@ -247,6 +247,7 @@ const LOGGED_OUT = 401
 const FORBIDDEN = 403
 const REPLACED = 440
 const REASONS: Readonly<Record<number, string>> = {
+  405: 'clientOutdated',
   408: 'connectionLost',
   411: 'multideviceMismatch',
   428: 'connectionClosed',
