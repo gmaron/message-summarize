@@ -33,6 +33,7 @@ const SENDERS = [
   'sendPresenceUpdate',
   'presenceSubscribe',
   'chatModify',
+  'sendNode',
 ]
 
 /**
@@ -59,9 +60,16 @@ const SEND_FUNCTION = /async function sendTextToSelf\([^)]*\)[^{]*\{\n([\s\S]*?)
  */
 const REUPLOAD_FUNCTION = /async function requestAudioReupload\([\s\S]*?\n\): Promise<string> \{\n([\s\S]*?)\n\}\n/
 
+/**
+ * The third allowance (RNF-17, exception 3): `sendNode` may appear in the body of the function `requestOfflineBatch` of
+ * baileys-socket.ts, to ask WhatsApp's server for the next batch of the offline queue. It carries no message, receipt
+ * or presence. It is cut out of the code like the others.
+ */
+const OFFLINE_BATCH_FUNCTION = /async function requestOfflineBatch\([^)]*\)[^{]*\{\n([\s\S]*?)\n\}\n/
+
 function splitAllowedSender(source: string): { rest: string; body: string | null } {
   const match = SEND_FUNCTION.exec(code(source))
-  const rest = code(source).replace(REUPLOAD_FUNCTION, '')
+  const rest = code(source).replace(REUPLOAD_FUNCTION, '').replace(OFFLINE_BATCH_FUNCTION, '')
   if (match === null) return { rest, body: null }
   return { rest: rest.replace(SEND_FUNCTION, ''), body: match[1] ?? '' }
 }
@@ -142,6 +150,18 @@ describe('the adapter is read only (RNF-17)', () => {
     expect(body).not.toMatch(/\b(sendMessage|sendPresenceUpdate|readMessages|relayMessage|sendReceipt|sendNode)\b/)
     // The key comes from the request (the message of the owner's own account), and the only thing asked is an audio.
     expect(body).toMatch(/audioMessage/)
+  })
+
+  it('sendNode appears exactly once in the adapter: inside requestOfflineBatch, asking only for an offline batch (RNF-17)', () => {
+    const occurrences = files.flatMap((file) => {
+      const count = (code(readFileSync(join(dir, file), 'utf-8')).match(/\bsendNode\b/g) ?? []).length
+      return count === 0 ? [] : [`${file}:${count}`]
+    })
+    expect(occurrences).toEqual([`${SEND_FILE}:1`])
+    const body = OFFLINE_BATCH_FUNCTION.exec(code(readFileSync(join(dir, SEND_FILE), 'utf-8')))?.[1] ?? ''
+    expect(body).toMatch(/socket\.sendNode\(\{/)
+    expect(body).toMatch(/tag: 'offline_batch'/)
+    expect(body).not.toMatch(/\b(sendMessage|sendPresenceUpdate|readMessages|relayMessage|sendReceipt|to:)\b/)
   })
 
   it('sendTextToSelf is named only where it is declared, wrapped and called', () => {
