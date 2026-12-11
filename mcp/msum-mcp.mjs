@@ -200,7 +200,11 @@ async function handle(msg) {
       const text = typeof out === 'string' ? out : JSON.stringify(out, null, 2)
       return send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text }] } })
     } catch (e) {
-      return send({ jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: String(e.message ?? e) }] } })
+      return send({
+        jsonrpc: '2.0',
+        id,
+        result: { isError: true, content: [{ type: 'text', text: String(e.message ?? e) }] },
+      })
     }
   }
   if (method === 'ping') return send({ jsonrpc: '2.0', id, result: {} })
@@ -211,8 +215,7 @@ let buffer = ''
 process.stdin.setEncoding('utf8')
 process.stdin.on('data', (chunk) => {
   buffer += chunk
-  let nl
-  while ((nl = buffer.indexOf('\n')) >= 0) {
+  for (let nl = buffer.indexOf('\n'); nl >= 0; nl = buffer.indexOf('\n')) {
     const line = buffer.slice(0, nl).trim()
     buffer = buffer.slice(nl + 1)
     if (!line) continue
