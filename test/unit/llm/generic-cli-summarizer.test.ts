@@ -10,7 +10,7 @@ import {
 } from '../../../src/infrastructure/llm/index.js'
 import { REQUEST, VALID_SUMMARY } from '../../contract/summarizer.contract.js'
 import { envNamesOf, type FakeCli, type FakeStep, installFakeCli } from '../../support/fake-cli.js'
-import { isWindows } from '../../support/platform.js'
+import { isRunning, isWindows } from '../../support/platform.js'
 
 // On Windows the tests that run the fake CLI are skipped: it is a script with a shebang, and the adapters spawn without
 // a shell (RF-49), so Windows cannot execute it (a .cmd wrapper would need `shell: true`, which the rule forbids).
@@ -255,7 +255,7 @@ describe('GenericCliSummarizer containment (RF-49)', () => {
     expect(Date.now() - started).toBeLessThan(6000)
     const gpid = Number(readFileSync(`${cli.record}.gpid`, 'utf8'))
     await new Promise((resolve) => setTimeout(resolve, 300))
-    expect(() => process.kill(gpid, 0)).toThrow()
+    expect(isRunning(gpid)).toBe(false)
   })
 
   it.skipIf(isWindows)('kills the command and fails when its output goes over the 2 MB cap', async () => {
