@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { CHILD_ENV_NAMES, ClaudeCliSummarizer } from '../../../src/infrastructure/llm/index.js'
 import { allowSubprocess } from '../../support/network-guard.js'
-import { isWindows } from '../../support/platform.js'
+import { isRunning, isWindows } from '../../support/platform.js'
 
 // On Windows the tests that run the fake CLI are skipped: it is a script with a shebang, and the adapters spawn without
 // a shell (RF-49), so Windows cannot execute it (a .cmd wrapper would need `shell: true`, which the rule forbids).
@@ -278,7 +278,7 @@ describe('ClaudeCliSummarizer (RF-47, RF-48, RF-49)', () => {
       expect(elapsed).toBeLessThan(6000) // not the 8 seconds the grandchild sleeps
       const gpid = Number(readFileSync(`${f.record}.gpid`, 'utf8'))
       await new Promise((r) => setTimeout(r, 300))
-      expect(() => process.kill(gpid, 0)).toThrow()
+      expect(isRunning(gpid)).toBe(false)
       expect(f.calls()).toHaveLength(1)
     },
   )
