@@ -202,6 +202,17 @@ Other commands:
 
 Everything stays on your machine, in the data directory (readable only by your user), except what the LLM provider you chose receives. The command-line texts are in Spanish or English (`language` in `config.json`).
 
+### 7. Ask from Claude (MCP)
+
+[`mcp/msum-mcp.mjs`](mcp/README.md) is an optional MCP server (one file, no dependencies, Node 18 or later) that lets Claude Code or Claude Desktop on the same machine ask the daemon about your chats: "summarize the last 24 hours", "what is still pending?". It is the "Ask" tab seen from Claude: the answer is written by the provider the daemon already uses, and the server only talks to the local page (`127.0.0.1:8787`) with the web token, so chat text goes nowhere new. Delivering the answer to your own chat is off by default.
+
+```sh
+docker compose -f docker/compose.yaml exec message-summarize cat /data/web-token   # the token (with Docker)
+claude mcp add message-summarize --scope user -e MSUM_TOKEN=<token> -- node "$PWD/mcp/msum-mcp.mjs"
+```
+
+Then run `/mcp` in a new Claude Code session to check that it is connected. The tools, the Claude Desktop setup and the optional variables are in [mcp/README.md](mcp/README.md). The token gives access to every chat: never commit it or share it. A cloud session cannot reach the daemon; use it from a session that runs on the same machine.
+
 ## What the program connects to
 
 Nothing is sent anywhere except what follows. There is no telemetry, and transcription never opens a network connection.
@@ -232,6 +243,7 @@ src/
   infrastructure/    adapters: whatsapp, llm/api, llm/cli, persistence/sqlite, transcription, scheduling, rendering
   interfaces/        cli, http, web
   main/              composition root
+mcp/                 optional MCP server for Claude (not part of the daemon)
 test/
   unit/  contract/  golden/  fixtures/
 ```

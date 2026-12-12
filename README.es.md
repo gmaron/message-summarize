@@ -202,6 +202,17 @@ Otros comandos:
 
 Todo queda en tu máquina, en el directorio de datos (con permisos solo para tu usuario), salvo lo que recibe el proveedor de LLM que elegiste. Los textos de la línea de comandos están en español o inglés (`language` en `config.json`).
 
+### 7. Pedir desde Claude (MCP)
+
+[`mcp/msum-mcp.mjs`](mcp/README.md) es un servidor MCP opcional (un solo archivo, sin dependencias, Node 18 o posterior) que le permite a Claude Code o Claude Desktop, en la misma máquina, preguntarle al daemon por tus chats: "resumime las últimas 24 horas", "¿qué me quedó pendiente?". Es la pestaña "Pedir" vista desde Claude: la respuesta la escribe el proveedor que el daemon ya usa, y el servidor solo habla con la página local (`127.0.0.1:8787`) con el token de la web, así que el texto de los chats no va a ningún lado nuevo. Mandar la respuesta a tu propio chat está desactivado por defecto.
+
+```sh
+docker compose -f docker/compose.yaml exec message-summarize cat /data/web-token   # el token (con Docker)
+claude mcp add message-summarize --scope user -e MSUM_TOKEN=<token> -- node "$PWD/mcp/msum-mcp.mjs"
+```
+
+Después, en una sesión nueva de Claude Code, `/mcp` muestra si quedó conectado. Las herramientas, la configuración de Claude Desktop y las variables opcionales están en [mcp/README.md](mcp/README.md). El token da acceso a todos los chats: nunca lo subas a un repositorio ni lo compartas. Una sesión en la nube no llega al daemon; usalo desde una sesión que corra en la misma máquina.
+
 ## A qué se conecta el programa
 
 No se envía nada a ningún lado salvo lo que sigue. No hay telemetría, y la transcripción nunca abre una conexión de red.
@@ -232,6 +243,7 @@ src/
   infrastructure/    adaptadores: whatsapp, llm/api, llm/cli, persistence/sqlite, transcription, scheduling, rendering
   interfaces/        cli, http, web
   main/              raíz de composición
+mcp/                 servidor MCP opcional para Claude (no es parte del daemon)
 test/
   unit/  contract/  golden/  fixtures/
 ```
