@@ -85,7 +85,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # macOS only on pushes to main (every release is cut from main), not on each pull request: its runners cost
+        # about ten times the Linux minutes and their queue can leave the job waiting until GitHub cancels it. The
+        # test matrix still runs on macOS for every pull request (RNF-05).
+        os: >-
+          ${{ github.event_name == 'pull_request'
+          && fromJSON('["ubuntu-latest", "windows-latest"]')
+          || fromJSON('["ubuntu-latest", "macos-latest", "windows-latest"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
