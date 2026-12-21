@@ -1,0 +1,14 @@
+{
+  "cli": { "version": ">= 16.0.0", "appVersionSource": "remote" },
+  "build": {
+    "testflight": {
+      "distribution": "store",
+      "autoIncrement": true,
+      "env": { "EXPO_NO_TELEMETRY": "1" },
+      "ios": { "resourceClass": "default" }
+    }
+  },
+  "submit": {
+    "testflight": { "ios": {} }
+  }
+}

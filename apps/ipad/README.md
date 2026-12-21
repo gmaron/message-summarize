@@ -26,4 +26,20 @@ npm run verify:shims
 npm run bundle:ios
 ```
 
-Builds for the iPad go through EAS Build and TestFlight; they need an Apple Developer account and an Expo account.
+## TestFlight build
+
+Builds run on EAS Build (Expo's macOS machines), so no Mac is needed. The first one must run from a computer where you can answer Apple's sign-in and two-factor prompts: EAS creates the signing certificate, the provisioning profile and the app in App Store Connect. The bundle identifier is `com.gmaron.messagesummarize.ipad` in `app.json`; change it before the first build if you want another one, because it cannot change afterwards.
+
+```bash
+npx eas-cli@latest login
+```
+
+```bash
+npx eas-cli@latest init
+```
+
+```bash
+npx eas-cli@latest build --platform ios --profile testflight --auto-submit
+```
+
+`init` writes the project id into `app.json`: commit it. Then, in App Store Connect, add the tester to an internal TestFlight group; she installs the TestFlight app on the iPad and accepts the invite.
