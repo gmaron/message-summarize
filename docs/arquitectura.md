@@ -117,6 +117,7 @@ Borrar `accounts/<id>/` borra la cuenta entera (RF-03).
 | RF-80 a RF-82, CLI | `interfaces/cli/`, `main/cli.ts`, `main/commands/` |
 | RNF-01, RNF-04, privacidad | `test/support/network-guard.ts`, `main/logging/logger.ts`, `infrastructure/llm/api/redact.ts` |
 | RNF-05 a RNF-07, instalación | `docker/`, `packaging/`, `infrastructure/service/` |
+| Spike de iPad (fuera del alcance, decisión 25) | `apps/ipad/`: app Expo con su propio `package.json`; `metro.config.js` toma `src/` del repo y cambia los módulos de Node por `apps/ipad/shims/` |
 
 Qué test cubre un requerimiento se encuentra buscando su ID en `test/`.
 
