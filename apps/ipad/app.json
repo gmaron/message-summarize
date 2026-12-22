@@ -22,11 +22,6 @@
     "web": {
       "favicon": "./assets/favicon.png"
     },
-    "plugins": [
-      "expo-dev-client",
-      "expo-sqlite",
-      "expo-secure-store",
-      "react-native-quick-crypto"
-    ]
+    "plugins": ["expo-dev-client", "expo-sqlite", "expo-secure-store", "react-native-quick-crypto"]
   }
 }

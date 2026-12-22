@@ -8,6 +8,9 @@ An Expo app that runs message-summarize on an iPad: it connects to WhatsApp when
 - **Baileys 7 bundles for Hermes.** Node built-ins map to React Native polyfills or to `shims/`. Baileys' `whatsapp-rust-bridge` is WebAssembly, which Hermes lacks; `shims/whatsapp-rust-bridge.ts` is a pure-JS port of the four functions Baileys imports from it.
 - **The shims match the originals.** `npm run verify:shims` compares the bridge port with the real WebAssembly module (200 random cases) and the zlib shim with `node:zlib`.
 
+- **Linking a test number and syncing on open** (`spike/whatsapp-session.ts`). The screen shows the linking QR; "Sincronizar" connects, pulls the whole offline queue with the core's batch puller and says when WhatsApp delivered everything. Going to the background disconnects. It sends nothing: same socket options as the daemon, no presence, no read receipts.
+- **The offline-queue test** (`spike/queue-check.ts`). Send numbered messages ("1", "2", ... "300") from another phone to the test number while the app is closed; on "Sincronizar" the screen says how many arrived and which numbers are missing.
+
 ## What is not tested yet
 
 Nothing has run on a device. The bundle compiles to Hermes bytecode, but the native modules (quick-crypto, SQLite, Keychain) only run in a development build on an iPad or simulator. Connecting to WhatsApp needs a test number, never a personal one.
