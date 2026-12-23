@@ -69,6 +69,11 @@ export interface AskChatsRequest {
   /** Which messages of each chat are read. */
   readonly selection: AskSelection
   readonly settings: DigestSettings
+  /**
+   * Leave the "local only" conversations out even when the answerer is on this machine: who asked is not (RF-84).
+   * Default false.
+   */
+  readonly withoutLocalOnly?: boolean
   /** The owner's context for requests that mention certain words. Only a request uses it, never the digest. */
   readonly askHints?: readonly AskHint[]
   /** Told after each part is read and when the final answer starts: `done` of `total` parts. */
@@ -204,7 +209,8 @@ export function createAskChats(deps: AskChatsDeps): AskChats {
     // RF-43: the text of a request goes to one provider and mixes chats, so a "local only" chat is in it only when
     // the provider never sends anything out. Otherwise it is left out and only counted.
     const localOnly = deps.localOnlyPatterns?.() ?? []
-    const allowed = named.filter((c) => answerer.local || !isExcluded(localOnly, c.conversation.id, c.name))
+    const mayReadLocalOnly = answerer.local && request.withoutLocalOnly !== true
+    const allowed = named.filter((c) => mayReadLocalOnly || !isExcluded(localOnly, c.conversation.id, c.name))
     const leftOutLocalOnly = named.length - allowed.length
     // The most recent incoming message first; the id breaks ties so the order is the same every time.
     allowed.sort(

@@ -20,7 +20,7 @@ interface ConversationRow {
   address: string
 }
 
-interface MessageRow {
+export interface MessageRow {
   conversation_id: string
   id: string
   sender_id: string | null
@@ -38,7 +38,7 @@ interface MessageRow {
   quoted_id: string | null
 }
 
-const MESSAGE_COLUMNS =
+export const MESSAGE_COLUMNS =
   'conversation_id, id, sender_id, sender_name, sender_address, from_me, timestamp, kind, text, transcript, read, ' +
   'quoted_kind, quoted_text, quoted_from_status, quoted_id'
 
@@ -50,7 +50,7 @@ const toConversation = (row: ConversationRow): Conversation => ({
   address: row.address,
 })
 
-const toMessage = (row: MessageRow): Message => ({
+export const toMessage = (row: MessageRow): Message => ({
   id: row.id,
   conversationId: row.conversation_id,
   senderId: row.sender_id,

@@ -243,7 +243,7 @@ src/
   infrastructure/    adaptadores: whatsapp, llm/api, llm/cli, persistence/sqlite, transcription, scheduling, rendering
   interfaces/        cli, http, web
   main/              raíz de composición
-mcp/                 servidor MCP opcional para Claude (no es parte del daemon)
+mcp/                 servidores MCP opcionales para Claude, local y HTTP (no son parte del daemon)
 test/
   unit/  contract/  golden/  fixtures/
 ```

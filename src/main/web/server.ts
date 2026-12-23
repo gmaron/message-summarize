@@ -28,6 +28,7 @@ import { logRoutes } from './logs.js'
 import { modelCatalog } from './models.js'
 import { PreviewService } from './preview.js'
 import { promptRoutes } from './prompt.js'
+import { readerRoutes } from './reader.js'
 import { accountCreator, accountRoutes } from './routes.js'
 import { scheduleRoutes } from './schedules.js'
 import { settingsRoutes } from './settings.js'
@@ -172,6 +173,7 @@ export async function startWeb(options: StartWebOptions): Promise<WebHandle | nu
     ...askRoutes({ ...source, asks }),
     ...conversationRoutes(source),
     ...historyRoutes(source),
+    ...readerRoutes({ ...source, asks }),
     ...(options.logs === undefined ? [] : logRoutes(options.logs)),
   ]
 
