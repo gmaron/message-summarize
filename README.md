@@ -35,7 +35,7 @@ Reads the messages that arrive at your messaging account, summarizes them with t
 Read this before using message-summarize with your account.
 
 - **WhatsApp may ban your number.** message-summarize connects through [Baileys](https://github.com/WhiskeySockets/Baileys), an **unofficial** client. WhatsApp does not allow unofficial clients and may ban the number that uses them, temporarily or permanently. The project tries to reduce that risk (read-only, no messages to third parties, never marking you online), but cannot eliminate it.
-- **The program is read-only.** It reads incoming messages, never replies, never marks you online and never sends anything to third parties. The only message it sends is the digest, to your own chat ("Message yourself").
+- **The program is read-only.** It reads incoming messages, never replies, never marks you online and never sends anything to third parties. The only message it sends is the digest, to your own chat ("Message yourself"). One exception, off by default: the [HTTP connector](mcp/README.md) can send a message you ask for, if you turn it on.
 - **Modifying the program or misusing it raises the chance of a ban.** Changes that send messages to other people, send many messages, automate replies or change how the client connects can get your number banned. If you modify the code, the risk is yours.
 - **Your data stays on your machine, except what goes to the LLM you choose.** Unless you use a local model (Ollama) or mark a conversation as "local only", the text of your conversations is sent to the provider you configure, under its terms. Some free plans may use that content to improve their products, including human review.
 - **You are responsible** for complying with WhatsApp's terms, your LLM provider's terms and the privacy law that applies to the conversations of third parties (the people who write to you) that you read and summarize.
@@ -57,7 +57,7 @@ This project is not affiliated with, endorsed by or sponsored by WhatsApp or Met
   | [Ollama](https://ollama.com) | A local server with a model already downloaded. Everything stays on your machine. |
   | OpenAI, Anthropic or Gemini | An API key. |
 
-The program is read-only: it never marks you "online", never replies and never sends anything except the digest, which goes to your own chat. Read the [important warning](#important-warning) first: this uses an unofficial client and your number may be banned.
+The program is read-only: it never marks you "online", never replies and never sends anything except the digest, which goes to your own chat (and what you ask the optional connector to send, if you turn that on). Read the [important warning](#important-warning) first: this uses an unofficial client and your number may be banned.
 
 ### 2. Install
 

@@ -11,7 +11,7 @@ import makeWASocket, {
 } from 'baileys'
 import { loadSecureAuthState } from './auth-state.js'
 import type { AudioReuploadRequest, SocketFactory, WhatsAppSocket } from './connection.js'
-import { normalizeJid, selfChatJid } from './jid.js'
+import { isMessageableJid, normalizeJid, selfChatJid } from './jid.js'
 import { type AudioDescriptor, isSafeDirectPath, mediaKindOfMimetype } from './media.js'
 import { makeOfflineBatchPuller, OFFLINE_BATCH_SIZE } from './offline-batches.js'
 import type {
@@ -36,8 +36,9 @@ import type {
  *   a log (RNF-04), so it all goes nowhere.
  *
  * The adapter never changes presence or sends read receipts, and `WhatsAppSocket` does not even have those. The only
- * thing it can send is a text to the account's own chat, through `sendTextToSelf`, and a request to the account's own
- * phone to upload an old audio again, through `requestAudioReupload`.
+ * things it can send are a text to the account's own chat, through `sendTextToSelf`, a text the owner asked to send to
+ * one chat, through `sendTextToChat` (opt-in, RF-85), and a request to the account's own phone to upload an old audio
+ * again, through `requestAudioReupload`.
  */
 export const BAILEYS_SOCKET_OPTIONS = {
   markOnlineOnConnect: false,
@@ -75,13 +76,23 @@ const silentLogger: BaileysLogger = {
 type BaileysSocket = ReturnType<typeof makeWASocket>
 
 /**
- * The ONLY function in the adapter that sends anything (RF-51, RNF-17). The destination is the phone-number JID of the
+ * How the digest and the answers of Ask are sent (RF-51, RNF-17). The destination is the phone-number JID of the
  * authenticated user, computed here; it is never a parameter and never the LID. Plain text only: it sets no presence
- * and sends no read receipt. The read-only guard test allows `sendMessage` inside this function and nowhere else.
+ * and sends no read receipt. The read-only guard test allows `sendMessage` here and in `sendTextToChat`, nowhere else.
  */
 async function sendTextToSelf(socket: BaileysSocket, text: string): Promise<void> {
   const jid = selfChatJid(socket.user)
   if (jid === null) throw new Error('no authenticated phone-number user')
+  await socket.sendMessage(jid, { text, linkPreview: null })
+}
+
+/**
+ * The ONLY function in the adapter that sends to somebody else (RF-85): one plain text to one person or group. Approved by
+ * the owner as an exception to RNF-17, behind `connector.sendMessages`; `chat-sender.ts` is its single caller. It sets no
+ * presence, sends no read receipt and fetches no link preview.
+ */
+async function sendTextToChat(socket: BaileysSocket, jid: string, text: string): Promise<void> {
+  if (!isMessageableJid(jid)) throw new Error('not a chat a message can go to')
   await socket.sendMessage(jid, { text, linkPreview: null })
 }
 
@@ -222,6 +233,7 @@ export const baileysSocketFactory: SocketFactory = async ({ authDir, fullHistory
     },
     end: (error) => socket.end(error),
     sendTextToSelf: (text) => sendTextToSelf(socket, text),
+    sendTextToChat: (jid, text) => sendTextToChat(socket, jid, text),
     groupMetadata: (jid) => socket.groupMetadata(jid),
     openAudio,
     requestAudioReupload: (request) => requestAudioReupload(socket, request, REUPLOAD_ANSWER_TIMEOUT_MS),

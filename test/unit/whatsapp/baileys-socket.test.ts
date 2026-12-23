@@ -226,13 +226,14 @@ describe('the Baileys socket configuration (RF-16, RNF-17)', () => {
     const { session, options } = await create()
     expect(options.auth).toBeDefined()
     expect(options.browser).toEqual(['Mac OS', 'message-summarize', '14.4.1'])
-    // A real wrapper: only these members exist, and none of them sends.
+    // A real wrapper: only these members exist, and the raw senders are not among them.
     expect(Object.keys(session.socket).sort()).toEqual([
       'end',
       'ev',
       'groupMetadata',
       'openAudio',
       'requestAudioReupload',
+      'sendTextToChat',
       'sendTextToSelf',
       'signalRepository',
       'user',
@@ -262,7 +263,7 @@ describe('the Baileys socket configuration (RF-16, RNF-17)', () => {
   })
 })
 
-describe('sendTextToSelf, the only way to send (RF-50, RF-51, RNF-17)', () => {
+describe('sendTextToSelf, the only way to send to the own chat (RF-50, RF-51, RNF-17)', () => {
   it('sends a plain text to the own phone-number jid, without device, and nothing else', async () => {
     const { session } = await create()
     await session.socket.sendTextToSelf('*Resumen*\n_hola_')
@@ -303,6 +304,29 @@ describe('sendTextToSelf, the only way to send (RF-50, RF-51, RNF-17)', () => {
   })
 })
 
+describe('sendTextToChat (RF-85, RNF-17)', () => {
+  it.each([
+    '9911963367943@s.whatsapp.net',
+    '99900000001@lid',
+    '120363146125332922@g.us',
+    '9911963367943-1400000000@g.us',
+  ])('sends one plain text to %s, and nothing else', async (jid) => {
+    const { session } = await create()
+    await session.socket.sendTextToChat(jid, 'hola')
+    expect(made.messages).toEqual([[jid, { text: 'hola', linkPreview: null }]])
+    expect(made.sent).toEqual(['sendMessage']) // no presence update, no read receipt
+  })
+
+  it.each(['status@broadcast', '120363278292219878@newsletter', '9911963367943:2@s.whatsapp.net', 'hello', ''])(
+    'rejects %j and sends nothing',
+    async (jid) => {
+      const { session } = await create()
+      await expect(session.socket.sendTextToChat(jid, 'hola')).rejects.toThrow()
+      expect(made.sent).toEqual([])
+    },
+  )
+})
+
 describe('the LID mapping of the narrow socket (RNF-01, RNF-17)', () => {
   it('exposes only local lookups: no method that can query WhatsApp', async () => {
     const { session } = await create()
@@ -315,6 +339,7 @@ describe('the LID mapping of the narrow socket (RNF-01, RNF-17)', () => {
         'groupMetadata',
         'openAudio',
         'requestAudioReupload',
+        'sendTextToChat',
         'sendTextToSelf',
         'signalRepository',
         'user',

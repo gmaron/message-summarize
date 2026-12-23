@@ -1,8 +1,10 @@
 import { rm } from 'node:fs/promises'
 import type { DownloadOutcome } from '../../application/download-audios.js'
 import { exactIdOf, hasIdPattern, idPattern } from '../../domain/exclusion.js'
+import { err, type Result } from '../../domain/result.js'
 import { mergeByTime, scheduleToCron } from '../../domain/schedule.js'
 import { getCatalog, type Language, type LinkErrorCode } from '../../infrastructure/i18n/index.js'
+import { type ChatSendFailure, sendToChat } from '../../infrastructure/whatsapp/chat-sender.js'
 import {
   type AppConfig,
   configStamp,
@@ -572,6 +574,16 @@ export class DaemonHost {
   /** Asks the account's unit to send what is queued for its own chat (an answer of the Ask tab); it does anyway on its next look. */
   requestDelivery(id: string): void {
     void this.units.get(id)?.daemon.deliver()
+  }
+
+  /** Sends a text the owner asked for to one chat (RF-85). The caller checks the opt-in and the chat. Never logs either. */
+  async sendToChat(id: string, conversationId: string, text: string): Promise<Result<void, ChatSendFailure>> {
+    const unit = this.units.get(id)
+    if (unit === undefined || unit.daemon.blocked !== null) return err('notConnected')
+    const result = await sendToChat(unit.connection, unit.runtime.identity, conversationId, text)
+    if (result.ok) this.ctx.logger.info('chat.sent', { account: id })
+    else this.ctx.logger.warn('chat.sendFailed', { account: id, reason: result.error })
+    return result
   }
 
   /** True while a digest of the account's unit is running (scheduled or asked for). */

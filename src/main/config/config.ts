@@ -191,7 +191,7 @@ export interface WebConfig {
 export const DEFAULT_WEB: WebConfig = { enabled: true, host: '127.0.0.1', port: 8787, allowedHosts: [] }
 
 /**
- * What the connector for an assistant may read (RF-84). Only the installation's config.json sets it: an account cannot.
+ * What the connector for an assistant may read (RF-84) and do (RF-85). Only the installation's config.json sets it: an account cannot.
  */
 export interface ConnectorConfig {
   /**
@@ -200,9 +200,14 @@ export interface ConnectorConfig {
    * the rule whatever this says. Default false: for the connector those conversations do not exist.
    */
   readonly includeLocalOnly: boolean
+  /**
+   * Opt-in, owner-approved exception to RNF-17 and RF-51: the connector can send a text to a chat of the account when the
+   * owner asks the assistant for it (RF-85). Default false: nothing goes to anybody else.
+   */
+  readonly sendMessages: boolean
 }
 
-export const DEFAULT_CONNECTOR: ConnectorConfig = { includeLocalOnly: false }
+export const DEFAULT_CONNECTOR: ConnectorConfig = { includeLocalOnly: false, sendMessages: false }
 
 /** The daemon's log files (RNF-12). Only the installation's config.json sets it: an account cannot. */
 export interface LogsConfig {
@@ -337,7 +342,7 @@ const PROVIDER_KEYS = new Set([
 const GENERIC_CLI_KEYS = new Set(['command', 'timeoutMs', 'acknowledgeRisk'])
 const CLAUDE_CLI_KEYS = new Set(['command', 'model', 'timeoutMs'])
 const WEB_KEYS = new Set(['enabled', 'host', 'port', 'allowedHosts'])
-const CONNECTOR_KEYS = new Set(['includeLocalOnly'])
+const CONNECTOR_KEYS = new Set(['includeLocalOnly', 'sendMessages'])
 const LOGS_KEYS = new Set(['maxBytes'])
 const OLLAMA_KEYS = new Set(['baseUrl', 'model', 'numCtx', 'keepAlive', 'timeoutMs'])
 const OPENAI_KEYS = new Set(['baseUrl', 'model', 'timeoutMs', 'structuredOutput'])
@@ -773,11 +778,13 @@ export function parseConfig(
   })()
 
   const connectorObj = section(input, 'connector', 'connector', CONNECTOR_KEYS)
-  const connectorLocalOnly = ((): boolean | undefined => {
-    const v = connectorObj.includeLocalOnly
-    if (v === undefined) return DEFAULT_CONNECTOR.includeLocalOnly
-    return typeof v === 'boolean' ? v : add('connector.includeLocalOnly', 'notBoolean')
-  })()
+  const connectorFlag = (name: keyof ConnectorConfig): boolean | undefined => {
+    const v = connectorObj[name]
+    if (v === undefined) return DEFAULT_CONNECTOR[name]
+    return typeof v === 'boolean' ? v : add(`connector.${name}`, 'notBoolean')
+  }
+  const connectorLocalOnly = connectorFlag('includeLocalOnly')
+  const connectorSend = connectorFlag('sendMessages')
 
   const logsObj = section(input, 'logs', 'logs', LOGS_KEYS)
   const logsMaxBytes = ((): number | undefined => {
@@ -808,6 +815,7 @@ export function parseConfig(
     timezone === undefined ||
     localOnlyPatterns === undefined ||
     connectorLocalOnly === undefined ||
+    connectorSend === undefined ||
     askHints === undefined ||
     askPresets === undefined ||
     promptFile === undefined ||
@@ -923,7 +931,7 @@ export function parseConfig(
     },
     imageReading: { enabled: imageEnabled, historyDays: imageHistoryDays, timeoutMs: imageTimeout },
     web: { enabled: webEnabled, host: webHost ?? DEFAULT_WEB.host, port: webPort, allowedHosts: webAllowedHosts },
-    connector: { includeLocalOnly: connectorLocalOnly },
+    connector: { includeLocalOnly: connectorLocalOnly, sendMessages: connectorSend },
     logs: { maxBytes: logsMaxBytes },
   })
 }

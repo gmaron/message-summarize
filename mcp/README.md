@@ -38,7 +38,8 @@ error until the first ends.
 # HTTP connector for claude.ai
 
 `msum-mcp-http.mjs` is another server, for an assistant in the cloud. Unlike the one above it hands over the **literal
-messages** of the chats, so their text leaves this machine and stays in the conversations of the assistant. It is read only.
+messages** of the chats, so their text leaves this machine and stays in the conversations of the assistant. It is read
+only, except for `send_message`, which is off by default.
 
 | Tool | What it does |
 |---|---|
@@ -47,6 +48,7 @@ messages** of the chats, so their text leaves this machine and stays in the conv
 | `read_messages` | The messages of one or more chats, with who, when, what they reply to and the transcripts, in pages. |
 | `search_messages` | Words in messages and transcripts, with the messages around each result. |
 | `ask_chats` / `get_answer` | A question to the daemon's own model over a period, and its answer, apart: claude.ai cuts a call after 240 s. |
+| `send_message` | Sends a text to one contact or group you already have a chat with. Off by default, see below. |
 
 Accounts, chats and digests are resources, and there are three prompts, in the language of the installation.
 
@@ -56,6 +58,17 @@ installation's `config.json` (not an account's) says so; then they go out marked
 ```json
 "connector": { "includeLocalOnly": true }
 ```
+
+**Sending.** `send_message` takes the chat (its whole name, its number or its id) and the text, and sends it at once, as you. It
+answers "turned off" until the installation's `config.json` says so:
+
+```json
+"connector": { "sendMessages": true }
+```
+
+It reaches only the chats the connector can read, at most 10 messages every 10 minutes per account. Keep the tool on "ask for
+approval" in the assistant and read the chat and the text before you accept: a message cannot be undone, and WhatsApp may ban
+numbers that send through an unofficial client.
 
 **Prompt injection.** Anyone who writes to you can write instructions for the assistant. The connector marks all chat text as
 untrusted, which lowers the risk but does not remove it. Mind what other tools the same assistant has.
