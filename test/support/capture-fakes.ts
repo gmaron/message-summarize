@@ -12,6 +12,7 @@ import type {
   AudioQueueStatsSource,
   ClaimOrder,
   PendingAudio,
+  QueuedMediaKind,
   TimeRange,
   TranscriptionClaims,
   TranscriptionStore,
@@ -467,9 +468,15 @@ export class InMemoryCaptureRepository
     return this.pendingIn(range).length
   }
 
-  async claimPending(range?: TimeRange, order: ClaimOrder = 'newest'): Promise<PendingAudio | null> {
+  async claimPending(
+    range?: TimeRange,
+    order: ClaimOrder = 'newest',
+    only?: QueuedMediaKind,
+  ): Promise<PendingAudio | null> {
     const free = this.pendingIn(range).filter(
-      ({ message }) => this.media.get(this.key(message.conversationId, message.id))?.claimed !== true,
+      ({ message }) =>
+        this.media.get(this.key(message.conversationId, message.id))?.claimed !== true &&
+        (only === undefined || (message.kind === 'image') === (only === 'image')),
     )
     // Ties keep insertion order in the oldest-first list; for newest first the whole list is reversed, like `DESC`.
     const first = order === 'oldest' ? free[0] : free[free.length - 1]

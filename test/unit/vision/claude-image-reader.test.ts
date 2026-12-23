@@ -9,6 +9,7 @@ import {
   imageTextOf,
   MAX_IMAGE_TEXT_CHARS,
   resultOfStream,
+  serviceErrorOf,
 } from '../../../src/infrastructure/vision/index.js'
 import { CLAUDE_HELP, envNamesOf, type FakeCli, installFakeCli } from '../../support/fake-cli.js'
 import { allowSubprocess } from '../../support/network-guard.js'
@@ -99,6 +100,29 @@ describe.skipIf(process.platform === 'win32')('ClaudeImageReader', () => {
     expect(out).toEqual({ ok: false, error: { kind: 'unavailable', reason: 'claude-not-found' } })
   })
 
+  // What Claude Code prints, and its exit code 1, when its login ended.
+  const refused = (error: string): string =>
+    `${JSON.stringify({ type: 'assistant', error, message: { content: [{ type: 'text', text: 'private words' }] } })}\n${result('private words', { is_error: true })}`
+
+  it.each(['authentication_failed', 'rate_limit', 'billing_error', 'overloaded'])(
+    'RF-83: %s is not the fault of the image: unavailable, so it stays queued',
+    async (code) => {
+      const fake = install('', { steps: [{ kind: 'text', text: refused(code), code: 1 }] })
+      expect(await reader(fake).transcribe(request())).toEqual({
+        ok: false,
+        error: { kind: 'unavailable', reason: `claude-${code}` },
+      })
+    },
+  )
+
+  it('RF-83: an error the image may have caused is a failure of that image', async () => {
+    const fake = install('', { steps: [{ kind: 'text', text: refused('invalid_request'), code: 1 }] })
+    expect(await reader(fake).transcribe(request())).toEqual({
+      ok: false,
+      error: { kind: 'failed', reason: 'claude-exit-1' },
+    })
+  })
+
   it('refuses to run a CLI that cannot be verified to run without tools', async () => {
     const fake = install(result('x'), { help: CLAUDE_HELP }) // no --input-format
     const out = await reader(fake, { verify: true, env: { PATH: process.env.PATH ?? '' } }).transcribe(request())
@@ -150,6 +174,13 @@ describe('the pure helpers', () => {
     expect(resultOfStream(`not json\n${JSON.stringify({ type: 'result', result: 'a' })}\n`)).toBe('a')
     expect(resultOfStream(JSON.stringify({ type: 'assistant' }))).toBeNull()
     expect(resultOfStream('')).toBeNull()
+  })
+
+  it('finds a service error by its code only, never by words the model wrote', () => {
+    const said = { type: 'assistant', message: { content: [{ type: 'text', text: 'authentication_failed' }] } }
+    expect(serviceErrorOf(`not json\nnull\n${JSON.stringify(said)}\n`)).toBeNull()
+    expect(serviceErrorOf(JSON.stringify({ type: 'assistant', error: 'something private' }))).toBeNull()
+    expect(serviceErrorOf(JSON.stringify({ type: 'assistant', error: 'rate_limit' }))).toBe('rate_limit')
   })
 
   it('NADA, in any case and followed by a stop, is nothing; anything else is kept and bounded', () => {

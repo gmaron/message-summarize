@@ -42,5 +42,5 @@ Las imágenes comparten la cola y el cupo de la transcripción: `transcription.c
 
 - Formatos: JPEG, PNG y WebP (lo que manda WhatsApp para las fotos). No se leen stickers, GIF ni videos.
 - Se guardan hasta 2.000 caracteres de texto por imagen.
-- Una imagen que no se pudo leer para siempre (dañada, falló el modelo) queda registrada como fallida y no se reintenta; si falta el CLI o se cayó la conexión, queda en la cola.
+- Una imagen que no se pudo leer para siempre (dañada, falló el modelo) queda registrada como fallida y no se reintenta; si falta el CLI, se venció su sesión (`claude` pide `/login`), se agotó el cupo o se cayó la conexión, queda en la cola y se lee cuando se resuelve. Mientras tanto los audios se siguen transcribiendo.
 - El texto viene de una imagen que mandó otra persona: se transcribe, nunca se obedece. El modelo no tiene herramientas, así que una instrucción escrita en una imagen no puede hacer nada más que volver como texto.

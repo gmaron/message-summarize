@@ -42,5 +42,5 @@ Images share the queue and the slot of transcription: `transcription.concurrency
 
 - Formats: JPEG, PNG and WebP (what WhatsApp sends for photos). Stickers, GIFs and videos are not read.
 - Up to 2,000 characters of text are kept per image.
-- An image that could not be read for good (corrupt, the model failed) is recorded as failed and not retried; if the CLI is missing or the connection is gone, it stays queued.
+- An image that could not be read for good (corrupt, the model failed) is recorded as failed and not retried; if the CLI is missing, its login ended (`claude` asks for `/login`), the quota ran out or the connection is gone, it stays queued and is read once that is solved. Audio transcription goes on meanwhile.
 - The text comes from a picture somebody else sent: it is transcribed, never obeyed. The model has no tools, so an instruction written in a picture can do nothing but come back as text.

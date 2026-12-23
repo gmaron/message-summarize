@@ -10,4 +10,5 @@ export {
   MAX_IMAGE_TEXT_CHARS,
   NOTHING_TO_READ,
   resultOfStream,
+  serviceErrorOf,
 } from './claude-image-reader.js'

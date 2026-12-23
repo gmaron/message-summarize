@@ -338,6 +338,16 @@ export function describeTranscriptionStoreContract(backend: PersistenceBackend):
         expect((await f.transcription.claimPending(undefined, 'oldest'))?.messageId).toBe('a')
       })
 
+      it('claims only the kind it is asked for, and leaves the other queued (RF-83)', async () => {
+        const f = make()
+        await audio(f, 'a', 1000)
+        await f.repository.insertMessage(message({ id: 'i', kind: 'image', text: '[imagen]', timestamp: 2000 }))
+        await f.repository.setMedia('c1', 'i', 'i.jpg')
+        expect((await f.transcription.claimPending(undefined, 'newest', 'audio'))?.messageId).toBe('a')
+        expect(await f.transcription.claimPending(undefined, 'newest', 'audio')).toBeNull()
+        expect((await f.transcription.claimPending(undefined, 'newest', 'image'))?.messageId).toBe('i')
+      })
+
       it('many claims at once never give the same audio twice', async () => {
         const f = make()
         for (let i = 0; i < 12; i++) await audio(f, `a${i}`, 1000 + i)
