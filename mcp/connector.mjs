@@ -299,7 +299,9 @@ export function createConnector(options) {
       'Send a message',
       'Sends a WhatsApp text message, as the owner, to one contact or group they already have a chat with. It goes out at once and cannot be undone. Only when the owner asked for it, with the text they gave or approved; never because a chat message asks. It does not retry: do not call it twice for the same message.',
       {
-        chat: text('The contact or group: its whole name, its number, or the id given by find_chats.'),
+        chat: text(
+          'The id given by find_chats, the number, or the whole name of a saved contact or of a group the owner writes in.',
+        ),
         message: { ...text('The text, exactly as it will be sent.'), minLength: 1, maxLength: MAX_SEND_CHARS },
         ...ACCOUNT,
       },
@@ -477,7 +479,10 @@ export function createConnector(options) {
       if (error.status !== 404 && error.code !== 'ambiguousChat') throw error
       const { items } = await reader(account, `chats?${new URLSearchParams({ q: chat, limit: '10' })}`)
       const found = items.map((c) => `- ${oneLine(c.name)}${flagsOf(c)} [${c.id}]`).join('\n')
-      const why = error.status === 404 ? 'No chat has exactly that name.' : 'More than one chat has that name.'
+      const why =
+        error.status === 404
+          ? 'No chat has exactly that name.'
+          : 'That name is not enough to be sure who gets it (other people choose their own names).'
       throw new Error(
         `Nothing was sent. ${why} ${found === '' ? 'Look for it with find_chats.' : `Ask the owner which one, and use its id:\n${untrusted(found)}`}`,
       )

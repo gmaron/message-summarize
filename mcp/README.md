@@ -59,7 +59,7 @@ installation's `config.json` (not an account's) says so; then they go out marked
 "connector": { "includeLocalOnly": true }
 ```
 
-**Sending.** `send_message` takes the chat (its whole name, its number or its id) and the text, and sends it at once, as you. It
+**Sending.** `send_message` takes the chat (its id, its number, or the whole name of a saved contact or of a group you have written in) and the text, and sends it at once, as you. It
 answers "turned off" until the installation's `config.json` says so:
 
 ```json

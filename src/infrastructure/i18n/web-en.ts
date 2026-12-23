@@ -59,7 +59,7 @@ export const webEn: WebTexts = {
     emptyQuestion: 'Write what you want to ask for.',
     questionTooLong: 'The request is too long: keep it to 4000 characters or fewer.',
     sendingOff: 'Sending messages from the connector is turned off in this installation.',
-    ambiguousChat: 'More than one chat has that name.',
+    ambiguousChat: 'That name is not enough to be sure which chat it is.',
     tooManyMessages: 'Too many messages were sent in the last minutes. Wait before sending another.',
     sendUnconfirmed: 'WhatsApp did not confirm the message: it may have been sent. Check the chat before trying again.',
     noMessages:
