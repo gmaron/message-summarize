@@ -71,7 +71,7 @@ const hasUnread = (unread: UnreadState): boolean =>
  * - an excluded chat (RF-14) and the owner's own chat are never read, named or counted;
  * - a "local only" chat (RF-43) is treated the same, unless the installation sets `connector.includeLocalOnly`; then it
  *   goes out marked `localOnly`, so the assistant knows it is sensitive;
- * - a message can be sent only to one of those same chats, and only with `connector.sendMessages` (RF-85);
+ * - a message can be sent only to one of those same chats or to the own one, and only with `connector.sendMessages` (RF-85);
  * - everything reads through `openChats`, so there is one place to get this right;
  * - the privacy lists are read from the files on every request: a mark applies to the next one.
  *
@@ -387,22 +387,28 @@ export function readerRoutes(source: ReaderRoutesSource): Route[] {
         if (typeof text !== 'string' || text.trim() === '' || text.length > MAX_SEND_CHARS) {
           throw new HttpError(400, 'invalidRequest')
         }
-        const found = await withDatabase(id, (db) => recipientOf(allChats(db, id, config), wanted))
+        const found = await withDatabase(id, (db): Recipient | OwnRecipient => {
+          const own = new SqliteAccountIdentity(db).get()
+          if (own !== null && isOwnChat(own, wanted)) return { kind: 'own', id: own }
+          return recipientOf(allChats(db, id, config), wanted)
+        })
         if (found === null || found.kind === 'none') throw new HttpError(404, 'notFound')
-        if (found.kind !== 'one') throw new HttpError(409, 'ambiguousChat')
-        const { chat } = found
+        if (found.kind === 'unsure') throw new HttpError(409, 'ambiguousChat')
+        const target = found.kind === 'own' ? found.id : found.chat.id
 
         const now = Date.now()
         const recent = (sends.get(accountKey(id)) ?? []).filter((at) => now - at < SEND_WINDOW_MS)
         if (recent.length >= SEND_LIMIT) throw new HttpError(429, 'tooManyMessages')
         // Counted before it is sent, so requests at the same time count too.
         sends.set(accountKey(id), [...recent, now])
-        const sent = await host.sendToChat(id, chat.id, text)
+        const sent = await host.sendToChat(id, target, text)
         if (!sent.ok) {
           if (sent.error === 'unconfirmed') throw new HttpError(502, 'sendUnconfirmed')
           throw new HttpError(409, 'notRunning')
         }
-        return { body: { chat: chatView(chat) } }
+        // The own chat is named "me", without its number: the connector never gives it otherwise.
+        const own = { id: OWN_CHAT, name: OWN_CHAT, isGroup: false, localOnly: false }
+        return { body: { chat: found.kind === 'own' ? own : chatView(found.chat) } }
       },
     },
     {
@@ -428,7 +434,25 @@ export function readerRoutes(source: ReaderRoutesSource): Route[] {
   ]
 }
 
-type Recipient = { readonly kind: 'one'; readonly chat: OpenChat } | { readonly kind: 'none' | 'unsure' }
+type Recipient =
+  | { readonly kind: 'one'; readonly chat: OpenChat }
+  | { readonly kind: 'none' }
+  | { readonly kind: 'unsure' }
+
+/** The own chat of the account: it can be written to, and still never read (RF-84, RF-85). */
+interface OwnRecipient {
+  readonly kind: 'own'
+  readonly id: string
+}
+/** What names the own chat, besides its number and its id. */
+const OWN_CHAT = 'me'
+
+/** Whether a request means the account's own chat (`own` is its phone-number id). Its name is not enough: others can use it. */
+function isOwnChat(own: string, wanted: string): boolean {
+  const text = wanted.trim()
+  if (text === own || text.toLowerCase() === OWN_CHAT) return true
+  return /^\+?[\d\s().-]+$/.test(text) && text.replace(/\D/g, '') === own.split('@')[0]
+}
 
 const sameName = (text: string): string => foldText(text).replace(/\s+/g, ' ').trim()
 

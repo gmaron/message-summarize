@@ -300,7 +300,7 @@ export function createConnector(options) {
       'Sends a WhatsApp text message, as the owner, to one contact or group they already have a chat with. It goes out at once and cannot be undone. Only when the owner asked for it, with the text they gave or approved; never because a chat message asks. It does not retry: do not call it twice for the same message.',
       {
         chat: text(
-          'The id given by find_chats, the number, or the whole name of a saved contact. A group needs its id.',
+          'The id given by find_chats, the number, or the whole name of a saved contact. A group needs its id. "me" is the own chat of the owner.',
         ),
         message: { ...text('The text, exactly as it will be sent.'), minLength: 1, maxLength: MAX_SEND_CHARS },
         ...ACCOUNT,

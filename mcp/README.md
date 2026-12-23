@@ -66,7 +66,7 @@ answers "turned off" until the installation's `config.json` says so:
 "connector": { "sendMessages": true }
 ```
 
-It reaches only the chats the connector can read, at most 10 messages every 10 minutes per account. Keep the tool on "ask for
+It reaches only the chats the connector can read and your own chat (`me`, or your number), which it can write to but never read, at most 10 messages every 10 minutes per account. Keep the tool on "ask for
 approval" in the assistant and read the chat and the text before you accept: a message cannot be undone, and WhatsApp may ban
 numbers that send through an unofficial client.
 

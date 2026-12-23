@@ -449,7 +449,6 @@ describe('POST .../reader/send (RF-85)', () => {
       'Clinic Test',
       HIDDEN,
       'Hidden Test',
-      ME,
       'Myself',
       'Ana',
       'test',
@@ -503,6 +502,24 @@ describe('POST .../reader/send (RF-85)', () => {
       runtime.close()
       expect(await send({ chat: 'Ana Test', text: 'hola' })).toEqual({ status: 409, body: { error: 'ambiguousChat' } })
       expect(sent).toEqual([])
+    }
+  })
+
+  it('writes to the own chat, stored or not, without giving its number, and it still cannot be read', async () => {
+    for (const lines of [SAMPLE, SAMPLE.filter((line) => line.chat !== ME)]) {
+      const { w, send, sent } = await sender(SENDING, lines)
+      const runtime = w.host.runtimeOf('alpha')
+      await until(() => runtime?.identity.get() === ME, 'the account to be bound')
+      for (const chat of ['me', ME, `+${ME.split('@')[0]}`]) {
+        const reply = await send({ chat, text: 'note' })
+        expect(reply).toEqual({
+          status: 200,
+          body: { chat: { id: 'me', name: 'me', isGroup: false, localOnly: false } },
+        })
+      }
+      expect(sent.map((m) => m.to)).toEqual([ME, ME, ME])
+      expect((await get(w, `messages?${chat(ME)}`)).status).toBe(404)
+      expect(JSON.stringify((await get(w, 'chats')).body)).not.toContain(ME)
     }
   })
 
