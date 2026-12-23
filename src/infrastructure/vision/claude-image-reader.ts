@@ -105,6 +105,38 @@ export function resultOfStream(stdout: string): string | null {
   return result
 }
 
+/**
+ * What Claude Code calls the errors that say nothing about the image: no login, no quota, a service that is busy, a model or
+ * an account that cannot be used now. The same image can be read once that is solved. Anything else (`invalid_request`,
+ * `server_error`, `unknown`) may be caused by the image itself, so it is a failure of that image: were it queued again, one
+ * bad image would hold back the others for ever.
+ */
+const NOT_THE_IMAGE: ReadonlySet<string> = new Set([
+  'authentication_failed',
+  'oauth_org_not_allowed',
+  'cloud_credential_error',
+  'account_on_hold',
+  'verification_required',
+  'billing_error',
+  'rate_limit',
+  'overloaded',
+  'model_not_found',
+])
+
+/** The code of an error in the stream that is not the fault of the image, or null. One of a fixed list, never free text. */
+export function serviceErrorOf(stdout: string): string | null {
+  for (const line of stdout.split('\n')) {
+    try {
+      const event = JSON.parse(line) as { type?: unknown; error?: unknown } | null
+      if (event?.type === 'assistant' && typeof event.error === 'string' && NOT_THE_IMAGE.has(event.error))
+        return event.error
+    } catch {
+      // a line that is not JSON is progress output
+    }
+  }
+  return null
+}
+
 /** Cleans up what the model answered: the "nothing" word means no text, and the length is bounded. */
 export function imageTextOf(answer: string): string {
   const text = answer.trim()
@@ -160,7 +192,12 @@ export class ClaudeImageReader implements Transcriber {
       if (outcome.kind === 'spawn-error') return err({ kind: 'unavailable', reason: 'claude-not-found' })
       if (outcome.kind === 'too-large') return err({ kind: 'failed', reason: 'output-too-large' })
       const answer = resultOfStream(outcome.stdout)
-      if (answer === null) return err({ kind: 'failed', reason: `claude-exit-${outcome.code ?? 'none'}` })
+      if (answer === null) {
+        // The login ended or the quota ran out: nothing is wrong with the image, so it stays queued (RF-83).
+        const serviceError = serviceErrorOf(outcome.stdout)
+        if (serviceError !== null) return err({ kind: 'unavailable', reason: `claude-${serviceError}` })
+        return err({ kind: 'failed', reason: `claude-exit-${outcome.code ?? 'none'}` })
+      }
       return ok(imageTextOf(answer))
     } finally {
       this.controllers.delete(controller)

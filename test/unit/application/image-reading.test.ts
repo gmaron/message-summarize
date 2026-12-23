@@ -213,6 +213,44 @@ describe('the media queue reads images next to the audios', () => {
     expect(await t.repo.countPending()).toBe(1)
     expect(t.deleted).toEqual([])
   })
+
+  it('RF-83: images that wait for the login are tried once per kick, do not hold back the audios, and are read when it is back', async () => {
+    const t = queue()
+    await storedAudio(t.repo, 'a1', 1000)
+    await stored(t.repo, 'i1', 2000)
+    await storedAudio(t.repo, 'a2', 3000)
+    await stored(t.repo, 'i2', 4000) // the newest: the queue starts with it
+    let loggedIn = false
+    t.transcriber.answer = async (r) =>
+      r.kind !== 'image' || loggedIn
+        ? ok(`text of ${r.audioPath}`)
+        : err({ kind: 'unavailable', reason: 'claude-authentication_failed' })
+    t.transcription.kick()
+    await t.transcription.idle()
+    expect(t.transcriber.calls.map((c) => c.audioPath)).toEqual(['/media/i2.jpg', '/media/a2.ogg', '/media/a1.ogg'])
+    expect(t.outcomes).toEqual(['unavailable', 'transcribed', 'transcribed'])
+    expect(await t.repo.countPending()).toBe(2)
+    expect(t.deleted).toEqual(['a2.ogg', 'a1.ogg'])
+
+    loggedIn = true
+    t.transcription.kick()
+    await t.transcription.idle()
+    expect(await transcriptOf(t.repo, 'i1')).toBe('text of /media/i1.jpg')
+    expect(await transcriptOf(t.repo, 'i2')).toBe('text of /media/i2.jpg')
+  })
+
+  it('RF-83: right before a digest too, the audios are transcribed although the images wait', async () => {
+    const t = queue()
+    await stored(t.repo, 'i1', 1000) // the oldest: the window starts with it
+    await storedAudio(t.repo, 'a1', 2000)
+    t.transcriber.answer = async (r) =>
+      r.kind === 'image' ? err({ kind: 'unavailable', reason: 'claude-rate_limit' }) : ok('hola')
+    expect(await t.transcription.prepareWindow({ from: 0, until: 10_000 }, 60_000)).toEqual({
+      handled: 1,
+      remaining: 1,
+    })
+    expect(await transcriptOf(t.repo, 'a1')).toBe('hola')
+  })
 })
 
 describe('routeMedia', () => {

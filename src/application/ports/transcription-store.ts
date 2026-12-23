@@ -1,3 +1,6 @@
+/** What a queued file is: whisper takes the audios, the image reader the images. */
+export type QueuedMediaKind = 'audio' | 'image'
+
 /** An audio (or image) that was downloaded and waits for its transcript, or for its text to be read (RF-15). */
 export interface PendingAudio {
   readonly conversationId: string
@@ -7,7 +10,7 @@ export interface PendingAudio {
   /** Epoch ms. */
   readonly timestamp: number
   /** What the file is. An image is read with a vision model instead of being transcribed. */
-  readonly kind: 'audio' | 'image'
+  readonly kind: QueuedMediaKind
   /** The text of the message (label and caption): context for reading an image. Null for an audio. */
   readonly caption: string | null
 }
@@ -48,8 +51,9 @@ export interface TranscriptionClaims {
   /**
    * The next pending audio that nobody works on, marked in progress; null when there is none. `order` picks the end of
    * the queue (default `newest`: what just arrived is read first). Ties go in the order the messages were stored.
+   * `only` leaves the files of the other kind where they are. Absent: both kinds.
    */
-  claimPending(range?: TimeRange, order?: ClaimOrder): Promise<PendingAudio | null>
+  claimPending(range?: TimeRange, order?: ClaimOrder, only?: QueuedMediaKind): Promise<PendingAudio | null>
   /** Gives the audio back: it is pending again (the transcription did not happen: stopped, or the transcriber was unavailable). */
   releaseClaim(conversationId: string, messageId: string): Promise<void>
   /** Every audio in progress is pending again. Returns how many were. */

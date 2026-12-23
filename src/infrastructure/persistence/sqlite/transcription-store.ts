@@ -4,6 +4,7 @@ import type {
   AudioQueueStatsSource,
   ClaimOrder,
   PendingAudio,
+  QueuedMediaKind,
   TimeRange,
   TranscriptionClaims,
   TranscriptionStore,
@@ -337,15 +338,21 @@ export class SqliteTranscriptionStore
    * One statement: picks the next pending audio nobody works on and marks it in progress, so two workers (or two
    * processes on the same database) never get the same one.
    */
-  async claimPending(range?: TimeRange, order: ClaimOrder = 'newest'): Promise<PendingAudio | null> {
+  async claimPending(
+    range?: TimeRange,
+    order: ClaimOrder = 'newest',
+    only?: QueuedMediaKind,
+  ): Promise<PendingAudio | null> {
     const { sql, params } = rangeClause(range)
+    // The same split as `toPendingAudio`: what is not an image is an audio.
+    const kind = only === undefined ? '' : only === 'image' ? " AND kind = 'image'" : " AND kind <> 'image'"
     const direction = order === 'newest' ? 'DESC' : 'ASC'
     const row = this.db
       .prepare(
         `UPDATE messages SET transcribe_claimed_at = ?
          WHERE seq = (
            SELECT seq FROM messages
-           WHERE transcribe_status = 'pending' AND media_ref IS NOT NULL AND transcribe_claimed_at IS NULL${sql}
+           WHERE transcribe_status = 'pending' AND media_ref IS NOT NULL AND transcribe_claimed_at IS NULL${sql}${kind}
            ORDER BY timestamp ${direction}, seq ${direction} LIMIT 1
          )
          RETURNING conversation_id, id, media_ref, timestamp, kind, text`,

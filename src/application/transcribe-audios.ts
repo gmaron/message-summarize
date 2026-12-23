@@ -3,6 +3,7 @@ import type { Transcriber } from './ports/transcriber.js'
 import type {
   ClaimOrder,
   PendingAudio,
+  QueuedMediaKind,
   TimeRange,
   TranscriptionClaims,
   TranscriptionStore,
@@ -78,8 +79,10 @@ export interface PrepareReport {
  * - `prepareWindow`: right before a digest. It works only on the audios of the digest window, oldest first, and gives up
  *   waiting after `maxWaitMs`. What is not done stays pending, and the background queue goes on with it.
  *
- * When the transcriber says it is unavailable (a program or the model is missing) a run stops at once and the audio stays
- * pending: the digest then shows it as not transcribed and everything else works (RF-21).
+ * When the transcriber says it is unavailable (a program or the model is missing, the login of the CLI ended) the file
+ * stays pending and the run tries no more of ITS KIND, until the next kick: the digest then shows it as not transcribed and
+ * everything else works (RF-21). It goes on with the other kind, which another program reads: images that wait for a login
+ * do not hold back the audios, nor the other way round (RF-83).
  */
 export interface TranscribeAudios {
   /** False when there is no transcriber. */
@@ -129,9 +132,18 @@ export function createTranscribeAudios(deps: TranscribeAudiosDeps): TranscribeAu
     }
   }
 
-  /** Handles ONE audio. 'done': one was handled, go on. 'stop': nothing left, or it cannot go on now. */
-  async function step(range: TimeRange | undefined, order: ClaimOrder): Promise<'done' | 'stop'> {
+  /**
+   * Handles ONE audio. 'done': one was handled, go on. 'stop': nothing left, or it cannot go on now. `unavailable` holds the
+   * kinds of file nobody can read now: the step claims none of them, and adds the kind that turns out to be so.
+   */
+  async function step(
+    range: TimeRange | undefined,
+    order: ClaimOrder,
+    unavailable: Set<QueuedMediaKind>,
+  ): Promise<'done' | 'stop'> {
     if (transcriber === null || stopped) return 'stop'
+    if (unavailable.has('audio') && unavailable.has('image')) return 'stop'
+    const only = unavailable.has('image') ? 'audio' : unavailable.has('audio') ? 'image' : undefined
     let claimed: { conversationId: string; messageId: string } | null = null
     /** The audio goes back to the queue: the transcription did not happen. */
     const giveBack = async (): Promise<void> => {
@@ -145,7 +157,7 @@ export function createTranscribeAudios(deps: TranscribeAudiosDeps): TranscribeAu
       }
     }
     try {
-      const next = await store.claimPending(range, order)
+      const next = await store.claimPending(range, order, only)
       if (next === null) return 'stop'
       claimed = next
       if (next.kind === 'image' && deps.mayRead !== undefined && !(await deps.mayRead(next))) {
@@ -176,7 +188,8 @@ export function createTranscribeAudios(deps: TranscribeAudiosDeps): TranscribeAu
       if (failure.kind === 'unavailable') {
         await giveBack()
         report('unavailable')
-        return 'stop'
+        unavailable.add(next.kind)
+        return await step(range, order, unavailable)
       }
       await store.fail(next.conversationId, next.messageId, failure.kind === 'timeout' ? 'timeout' : failure.reason)
       report(failure.kind === 'timeout' ? 'timeout' : 'failed')
@@ -189,10 +202,12 @@ export function createTranscribeAudios(deps: TranscribeAudiosDeps): TranscribeAu
     }
   }
 
+  /** The kinds the background queue leaves alone until the next kick. */
+  const restingKinds = new Set<QueuedMediaKind>()
   const background = createWorkerPool({
     size: concurrency,
     isStopped: () => stopped,
-    step: () => exclusive(() => step(undefined, 'newest')),
+    step: () => exclusive(() => step(undefined, 'newest', restingKinds)),
   })
 
   return {
@@ -200,6 +215,7 @@ export function createTranscribeAudios(deps: TranscribeAudiosDeps): TranscribeAu
 
     kick() {
       if (transcriber === null) return
+      restingKinds.clear()
       background.kick()
     },
 
@@ -240,6 +256,7 @@ export function createTranscribeAudios(deps: TranscribeAudiosDeps): TranscribeAu
       let waiting = true
       let switched = false
       let handled = 0
+      const unavailable = new Set<QueuedMediaKind>()
       /** Asked before EVERY step: a daemon that started meanwhile owns the transcription from then on. */
       const daemonAppeared = async (): Promise<boolean> => {
         if (deps.mustObserve === undefined) return false
@@ -260,7 +277,7 @@ export function createTranscribeAudios(deps: TranscribeAudiosDeps): TranscribeAu
               switched = true
               return 'stop' as const
             }
-            return step(range, 'oldest')
+            return step(range, 'oldest', unavailable)
           })) === 'done'
         ) {
           handled++
