@@ -391,6 +391,13 @@ describe('the requests of the connector (RF-43, RF-76, RF-84)', () => {
     expect((await get(w, `messages?${chat(ANA)}`)).status).toBe(404)
   })
 
+  it('does not give an answer that could read local only chats once the installation closes them', async () => {
+    const { w } = await askWith(OPEN, true)
+    expect((await get(w, 'asks/1')).status).toBe(200)
+    writeFileSync(w.h.layout.configFile, JSON.stringify(PRIVATE))
+    expect((await get(w, 'asks/1')).status).toBe(404)
+  })
+
   it('does not show the requests made in the web', async () => {
     const { w } = await askWith(PRIVATE, true)
     await w.api('POST', '/api/accounts/alpha/ask', { ...ask, deliver: false })

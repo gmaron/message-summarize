@@ -65,8 +65,13 @@ const hasUnread = (unread: UnreadState): boolean =>
 export function readerRoutes(source: ReaderRoutesSource): Route[] {
   const { host, ctx, asks } = source
   const withDatabase = databaseAccess(source)
-  /** The requests started from here, by account: the others may have read "local only" chats with a local provider. */
-  const started = new Map<string, Set<number>>()
+  /**
+   * The requests started from here, and whether each one could read the "local only" chats: the others may have, with a
+   * local provider. By account and when it was created, so one made again under the same id starts with none.
+   */
+  const started = new Map<string, Map<number, boolean>>()
+  const accountKey = (id: string): string =>
+    `${id} ${source.installation.accounts().find((row) => row.id === id)?.createdAt ?? ''}`
 
   async function configOf(id: string): Promise<AppConfig> {
     const loaded = await loadEffectiveConfig(ctx.layout.configFile, accountLayoutOf(ctx.layout, id).configFile)
@@ -344,8 +349,8 @@ export function readerRoutes(source: ReaderRoutesSource): Route[] {
         await host.reloadConfig(id)
         const result = await asks.start(id, { ...input, withoutLocalOnly: !config.connector.includeLocalOnly })
         if (!result.ok) throw askRefusal(result.reason)
-        const mine = started.get(id) ?? new Set<number>()
-        started.set(id, mine.add(result.id))
+        const mine = started.get(accountKey(id)) ?? new Map<number, boolean>()
+        started.set(accountKey(id), mine.set(result.id, config.connector.includeLocalOnly))
         return { status: 202, body: { id: result.id } }
       },
     },
@@ -355,10 +360,14 @@ export function readerRoutes(source: ReaderRoutesSource): Route[] {
       handler: async ({ params }) => {
         const id = knownAccount(source, params)
         const askId = Number(params.askId)
-        if (started.get(id)?.has(askId) !== true) throw new HttpError(404, 'notFound')
+        const withLocalOnly = started.get(accountKey(id))?.get(askId)
+        const { connector, timezone } = await configOf(id)
+        // An answer that could read "local only" chats is not given once the installation closes them.
+        if (withLocalOnly === undefined || (withLocalOnly && !connector.includeLocalOnly)) {
+          throw new HttpError(404, 'notFound')
+        }
         const ask = (await asks.list(id)).find((candidate) => candidate.id === askId)
         if (ask === undefined) throw new HttpError(404, 'notFound')
-        const { connector, timezone } = await configOf(id)
         if (ask.result === undefined || connector.includeLocalOnly) return { body: { ...ask, timezone } }
         // How many "local only" chats were left out would tell that they exist.
         const { leftOutLocalOnly: _hidden, ...result } = ask.result
