@@ -387,13 +387,7 @@ export function readerRoutes(source: ReaderRoutesSource): Route[] {
         if (typeof text !== 'string' || text.trim() === '' || text.length > MAX_SEND_CHARS) {
           throw new HttpError(400, 'invalidRequest')
         }
-        const found = await withDatabase(id, (db) =>
-          recipientOf(
-            allChats(db, id, config),
-            wanted,
-            (chat) => new SqliteMessageReader(db).lastOwn(chat.id, 1).length > 0,
-          ),
-        )
+        const found = await withDatabase(id, (db) => recipientOf(allChats(db, id, config), wanted))
         if (found === null || found.kind === 'none') throw new HttpError(404, 'notFound')
         if (found.kind !== 'one') throw new HttpError(409, 'ambiguousChat')
         const { chat } = found
@@ -442,12 +436,12 @@ const sameName = (text: string): string => foldText(text).replace(/\s+/g, ' ').t
  * The chat a message is meant for (RF-85). An id or a number says it exactly. A name is a WHOLE name, without case or
  * accents ("Ana" must not reach "Mariana"), and only one that the owner can vouch for: other people choose their push name
  * and the subject of their groups, so somebody could call themselves "Mum" to get what was meant for her. So a name alone is
- * enough only for a saved contact, or for a group the owner has written in, and when no other chat carries it.
+ * enough only for a saved contact, and when no other chat carries it. A group always needs its id: any member can rename it.
  *
  * `all` has the closed chats too: a name shared with one of them is `unsure`, the same answer as any other doubt, so it
  * does not tell that the closed chat exists. A name that only closed chats have is `none`.
  */
-function recipientOf(all: readonly NamedChat[], wanted: string, ownerWroteIn: (chat: OpenChat) => boolean): Recipient {
+function recipientOf(all: readonly NamedChat[], wanted: string): Recipient {
   const open = all.filter((chat) => chat.open)
   const only = (chat: OpenChat | undefined): Recipient =>
     chat === undefined ? { kind: 'none' } : { kind: 'one', chat }
@@ -470,9 +464,7 @@ function recipientOf(all: readonly NamedChat[], wanted: string, ownerWroteIn: (c
   )
   const candidate = matches.find((chat) => chat.open)
   if (candidate === undefined) return { kind: 'none' }
-  const vouched = candidate.conversation.isGroup
-    ? ownerWroteIn(candidate)
-    : sameName(candidate.participant?.savedName ?? '') === name
+  const vouched = !candidate.conversation.isGroup && sameName(candidate.participant?.savedName ?? '') === name
   return matches.length === 1 && vouched ? { kind: 'one', chat: candidate } : { kind: 'unsure' }
 }
 
