@@ -428,7 +428,7 @@ describe('POST .../reader/send (RF-85)', () => {
   })
 
   it('sends the text to a contact or a group named by id, whole name or number', async () => {
-    const { send, sent } = await sender(SENDING, [...SAMPLE, { chat: GROUP, text: 'hi', sender: ANA }])
+    const { send, sent } = await sender(SENDING, [...SAMPLE, { chat: GROUP, text: 'hi', fromMe: true }])
     for (const chat of [ANA, 'ana TEST', '+9911963367943', '+99 1196 3367943', 'Ana Test - ( +9911963367943 )']) {
       expect(await send({ chat, text: 'hola\n¿todo bien?' })).toMatchObject({
         status: 200,
@@ -478,6 +478,32 @@ describe('POST .../reader/send (RF-85)', () => {
     expect(await send({ chat: 'Ana Test', text: 'hola' })).toEqual({ status: 409, body: { error: 'ambiguousChat' } })
     expect(sent).toEqual([])
     expect((await send({ chat: BETO, text: 'hola' })).status).toBe(200)
+  })
+
+  it('a name other people chose is not enough: a push name, or a group the owner never wrote in', async () => {
+    const { w, send, sent } = await sender(SENDING, [...SAMPLE, { chat: GROUP, text: 'hi', sender: ANA }])
+    const runtime = w.h.runtime('alpha')
+    runtime.db.prepare("UPDATE participants SET saved_name = NULL, public_name = 'Mum' WHERE id = ?").run(ANA)
+    runtime.close()
+    for (const chat of ['Mum', 'Group Test']) {
+      expect(await send({ chat, text: 'hola' })).toEqual({ status: 409, body: { error: 'ambiguousChat' } })
+    }
+    expect(sent).toEqual([])
+    // The number decides, whatever name is next to it.
+    expect((await send({ chat: 'Mum - ( +9911963367943 )', text: 'hola' })).status).toBe(200)
+    expect((await send({ chat: GROUP, text: 'hola' })).status).toBe(200)
+  })
+
+  it('a saved contact is not taken for a stranger, or a closed chat, that has the same name', async () => {
+    for (const other of [BETO, HIDDEN]) {
+      const { w, send, sent } = await sender(SENDING, [...SAMPLE, { chat: BETO, text: 'hi' }])
+      writeFileSync(w.h.accountOf('alpha').configFile, JSON.stringify({ excludePatterns: [`id:${HIDDEN}`] }))
+      const runtime = w.h.runtime('alpha')
+      runtime.db.prepare("UPDATE participants SET saved_name = NULL, public_name = 'Ana Test' WHERE id = ?").run(other)
+      runtime.close()
+      expect(await send({ chat: 'Ana Test', text: 'hola' })).toEqual({ status: 409, body: { error: 'ambiguousChat' } })
+      expect(sent).toEqual([])
+    }
   })
 
   it('stops after 10 messages in 10 minutes', async () => {

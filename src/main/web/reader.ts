@@ -56,6 +56,11 @@ const MAX_SEND_CHARS = 4_000
 export const SEND_LIMIT = 10
 export const SEND_WINDOW_MS = 600_000
 
+/** A chat of the account, and whether the connector may read it. A closed one never leaves this file. */
+interface NamedChat extends OpenChat {
+  readonly open: boolean
+}
+
 const hasUnread = (unread: UnreadState): boolean =>
   unread.kind === 'markedUnread' || (unread.kind === 'count' && unread.count > 0)
 
@@ -102,22 +107,25 @@ export function readerRoutes(source: ReaderRoutesSource): Route[] {
     }
   }
 
-  function openChats(db: Database, id: string, config: AppConfig): readonly OpenChat[] {
+  /** Every chat of the account, closed ones included: only to know whether a name is shared (`recipientOf`). */
+  function allChats(db: Database, id: string, config: AppConfig): readonly NamedChat[] {
     const labels = { unnamedGroup: getCatalog(config.language).unnamedGroup }
     const own = new Set(host.runtimeOf(id)?.ownIds.get() ?? [])
     const bound = new SqliteAccountIdentity(db).get()
     if (bound !== null) own.add(bound)
-    return new SqliteMessageReader(db).chats().flatMap((chat) => {
+    return new SqliteMessageReader(db).chats().map((chat) => {
       const { conversation, participant } = chat
       const resolved = resolveConversationName(conversation, participant, labels).name
-      if (own.has(conversation.id) || isExcluded(config.digest.excludePatterns, conversation.id, resolved)) return []
+      const closed = own.has(conversation.id) || isExcluded(config.digest.excludePatterns, conversation.id, resolved)
       const localOnly = isExcluded(config.localOnlyPatterns, conversation.id, resolved)
-      if (localOnly && !config.connector.includeLocalOnly) return []
-      return [
-        { ...chat, id: conversation.id, resolved, label: contactLabel(conversation, participant, labels), localOnly },
-      ]
+      const open = !closed && (!localOnly || config.connector.includeLocalOnly)
+      const label = contactLabel(conversation, participant, labels)
+      return { ...chat, id: conversation.id, resolved, label, localOnly, open }
     })
   }
+
+  const openChats = (db: Database, id: string, config: AppConfig): readonly OpenChat[] =>
+    allChats(db, id, config).filter((chat) => chat.open)
 
   /** The chats of a request: the ones it names by id, or all. One that is not open is a 404, whatever the reason. */
   function chosen(open: readonly OpenChat[], ids: readonly string[]): readonly OpenChat[] {
@@ -379,10 +387,16 @@ export function readerRoutes(source: ReaderRoutesSource): Route[] {
         if (typeof text !== 'string' || text.trim() === '' || text.length > MAX_SEND_CHARS) {
           throw new HttpError(400, 'invalidRequest')
         }
-        const found = await withDatabase(id, (db) => namedChats(openChats(db, id, config), wanted))
-        const chat = found?.[0]
-        if (found === null || chat === undefined) throw new HttpError(404, 'notFound')
-        if (found.length > 1) throw new HttpError(409, 'ambiguousChat')
+        const found = await withDatabase(id, (db) =>
+          recipientOf(
+            allChats(db, id, config),
+            wanted,
+            (chat) => new SqliteMessageReader(db).lastOwn(chat.id, 1).length > 0,
+          ),
+        )
+        if (found === null || found.kind === 'none') throw new HttpError(404, 'notFound')
+        if (found.kind !== 'one') throw new HttpError(409, 'ambiguousChat')
+        const { chat } = found
 
         const now = Date.now()
         const recent = (sends.get(accountKey(id)) ?? []).filter((at) => now - at < SEND_WINDOW_MS)
@@ -420,19 +434,46 @@ export function readerRoutes(source: ReaderRoutesSource): Route[] {
   ]
 }
 
+type Recipient = { readonly kind: 'one'; readonly chat: OpenChat } | { readonly kind: 'none' | 'unsure' }
+
+const sameName = (text: string): string => foldText(text).replace(/\s+/g, ' ').trim()
+
 /**
- * The chats a message may be meant for: the one with that id or, without case or accents, those whose WHOLE name or number
- * is that. Never a part of a name: "Ana" must not reach "Mariana".
+ * The chat a message is meant for (RF-85). An id or a number says it exactly. A name is a WHOLE name, without case or
+ * accents ("Ana" must not reach "Mariana"), and only one that the owner can vouch for: other people choose their push name
+ * and the subject of their groups, so somebody could call themselves "Mum" to get what was meant for her. So a name alone is
+ * enough only for a saved contact, or for a group the owner has written in, and when no other chat carries it.
+ *
+ * `all` has the closed chats too: a name shared with one of them is `unsure`, the same answer as any other doubt, so it
+ * does not tell that the closed chat exists. A name that only closed chats have is `none`.
  */
-function namedChats(open: readonly OpenChat[], wanted: string): readonly OpenChat[] {
-  const byId = open.filter((chat) => chat.id === wanted.trim())
-  if (byId.length > 0) return byId
-  const same = (text: string) => foldText(text).replace(/\s+/g, ' ').trim()
-  const name = same(wanted)
-  const number = /^\+?[\d\s().-]+$/.test(wanted) ? `+${wanted.replace(/\D/g, '')}` : null
-  return open.filter(
-    (chat) => [chat.resolved, chat.label].some((text) => same(text) === name) || chat.conversation.address === number,
+function recipientOf(all: readonly NamedChat[], wanted: string, ownerWroteIn: (chat: OpenChat) => boolean): Recipient {
+  const open = all.filter((chat) => chat.open)
+  const only = (chat: OpenChat | undefined): Recipient =>
+    chat === undefined ? { kind: 'none' } : { kind: 'one', chat }
+  const byId = open.find((chat) => chat.id === wanted.trim())
+  if (byId !== undefined) return only(byId)
+
+  // A number, alone or as the label of a contact ends ("Ana - ( +99... )"): the number decides, never the name.
+  const written = /\( (\+\d+) \)$/.exec(wanted.trim())?.[1] ?? (/^\+?[\d\s().-]+$/.test(wanted) ? wanted : '')
+  const digits = written.replace(/\D/g, '')
+  if (digits.length >= 7) {
+    const matches = open.filter((chat) => !chat.conversation.isGroup && chat.conversation.address === `+${digits}`)
+    return matches.length > 1 ? { kind: 'unsure' } : only(matches[0])
+  }
+
+  const name = sameName(wanted)
+  const matches = all.filter((chat) =>
+    [chat.resolved, chat.participant?.savedName, chat.participant?.publicName, chat.conversation.name].some(
+      (text) => text !== null && text !== undefined && sameName(text) === name,
+    ),
   )
+  const candidate = matches.find((chat) => chat.open)
+  if (candidate === undefined) return { kind: 'none' }
+  const vouched = candidate.conversation.isGroup
+    ? ownerWroteIn(candidate)
+    : sameName(candidate.participant?.savedName ?? '') === name
+  return matches.length === 1 && vouched ? { kind: 'one', chat: candidate } : { kind: 'unsure' }
 }
 
 /**

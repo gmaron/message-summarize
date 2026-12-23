@@ -58,7 +58,7 @@ export const webEs: WebTexts = {
     emptyQuestion: 'Escribí qué querés pedir.',
     questionTooLong: 'La consulta es demasiado larga: que no pase de 4000 caracteres.',
     sendingOff: 'Mandar mensajes desde el conector está apagado en esta instalación.',
-    ambiguousChat: 'Hay más de un chat con ese nombre.',
+    ambiguousChat: 'Ese nombre no alcanza para saber con seguridad qué chat es.',
     tooManyMessages: 'Se mandaron demasiados mensajes en los últimos minutos. Esperá antes de mandar otro.',
     sendUnconfirmed: 'WhatsApp no confirmó el mensaje: puede haber salido. Mirá el chat antes de volver a intentar.',
     noMessages:
