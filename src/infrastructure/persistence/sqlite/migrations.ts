@@ -330,6 +330,15 @@ CREATE TABLE asks (
 );
 `
 
+/**
+ * Migration 8 (marking a chat as read, RF-86): the chat and the author of a message as the platform wrote them, before a LID
+ * became a number. A read receipt has to name them like that. NULL for the messages stored before.
+ */
+const SCHEMA_V8 = `
+ALTER TABLE messages ADD COLUMN key_chat TEXT;
+ALTER TABLE messages ADD COLUMN key_sender TEXT;
+`
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, description: 'Initial schema', sql: SCHEMA_V1 },
   { version: 2, description: 'Account identity', sql: SCHEMA_V2 },
@@ -338,6 +347,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 5, description: 'Raw content and typed message details', sql: SCHEMA_V5 },
   { version: 6, description: 'Audio queue claims and media re-upload', sql: SCHEMA_V6 },
   { version: 7, description: 'Ask history', sql: SCHEMA_V7 },
+  { version: 8, description: 'Message keys for read receipts', sql: SCHEMA_V8 },
 ]
 
 /** The highest migration version applied to this database, 0 for a database with none. */

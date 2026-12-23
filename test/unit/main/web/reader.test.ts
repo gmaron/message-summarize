@@ -514,7 +514,7 @@ describe('POST .../reader/send (RF-85)', () => {
         const reply = await send({ chat, text: 'note' })
         expect(reply).toEqual({
           status: 200,
-          body: { chat: { id: 'me', name: 'me', isGroup: false, localOnly: false } },
+          body: { chat: { id: 'me', name: 'me', isGroup: false, localOnly: false }, markedRead: null },
         })
       }
       expect(sent.map((m) => m.to)).toEqual([ME, ME, ME])
@@ -537,5 +537,110 @@ describe('POST .../reader/send (RF-85)', () => {
     w.h.connection.emit({ state: 'connecting' })
     expect(await send({ chat: ANA, text: 'hola' })).toEqual({ status: 409, body: { error: 'notRunning' } })
     expect(sent).toEqual([])
+  })
+})
+
+describe('POST .../reader/read (RF-86)', () => {
+  const MARKING = { ...PRIVATE, connector: { sendMessages: true, markRead: true } }
+
+  async function marker(config: Record<string, unknown> = MARKING, lines: readonly Line[] = SAMPLE) {
+    const w = await ready(lines, { config })
+    await w.host.start()
+    await until(() => w.host.daemonOf('alpha') !== undefined, 'the unit')
+    w.h.connection.emit({ state: 'connected' })
+    const post = (path: string, body: unknown, token?: null) =>
+      w.api('POST', `/api/accounts/alpha/reader/${path}`, body, token)
+    const sql = (text: string, ...args: (string | number)[]) => {
+      const runtime = w.h.runtime('alpha')
+      runtime.db.prepare(text).run(...args)
+      runtime.close()
+    }
+    const unreadOf = async (id: string) =>
+      ((await get(w, 'chats')).body.items as { id: string; unread: unknown }[]).find((c) => c.id === id)?.unread
+    return { w, post, sql, unreadOf, marked: w.h.connection.markedRead }
+  }
+  const THREE: readonly Line[] = [
+    { chat: ANA, text: 'one' },
+    { chat: ANA, text: 'two' },
+    { chat: ANA, text: 'mine', fromMe: true },
+    { chat: ANA, text: 'three' },
+  ]
+
+  it('is off by default and behind the token, for the sending too', async () => {
+    const { post, marked } = await marker({ ...PRIVATE, connector: { sendMessages: true } })
+    expect(await post('read', { chat: ANA })).toEqual({ status: 403, body: { error: 'markReadOff' } })
+    expect((await post('read', { chat: ANA }, null)).status).toBe(401)
+    expect((await post('send', { chat: ANA, text: 'hola' })).body.markedRead).toBeNull()
+    expect(marked).toEqual([])
+  })
+
+  it('marks the unread messages of others, on the phone and here', async () => {
+    const { post, sql, unreadOf, marked } = await marker(MARKING, THREE)
+    sql("UPDATE conversations SET unread_kind = 'count', unread_count = 2 WHERE id = ?", ANA)
+    expect(await post('read', { chat: 'ana test' })).toMatchObject({ status: 200, body: { chat: { id: ANA } } })
+    expect(marked).toEqual([
+      [
+        { id: 'm3', chat: ANA, sender: null },
+        { id: 'm1', chat: ANA, sender: null },
+      ],
+    ])
+    expect(await unreadOf(ANA)).toEqual({ kind: 'count', count: 0 })
+  })
+
+  it('marks the newest one even when nothing counts as unread here: the phone may not know', async () => {
+    const { post, marked } = await marker(MARKING, THREE)
+    await post('read', { chat: ANA })
+    expect(marked).toEqual([[{ id: 'm3', chat: ANA, sender: null }]])
+  })
+
+  it('names the chat and the author as WhatsApp wrote them, or by the LID that is known', async () => {
+    const { w, post, sql, marked } = await marker(MARKING, [...THREE, { chat: GROUP, text: 'hi', sender: BETO }])
+    w.h.connection.aliasPairs.push([ANA, '99900000001@lid'], [BETO, '99900000002@lid'])
+    await post('read', { chat: ANA })
+    await post('read', { chat: GROUP })
+    sql("UPDATE messages SET key_chat = ?, key_sender = '99900000003@lid' WHERE id = 'm4'", GROUP)
+    await post('read', { chat: GROUP })
+    expect(marked.map((keys) => keys[0])).toEqual([
+      { id: 'm3', chat: '99900000001@lid', sender: null },
+      { id: 'm4', chat: GROUP, sender: '99900000002@lid' },
+      { id: 'm4', chat: GROUP, sender: '99900000003@lid' },
+    ])
+  })
+
+  it('marks nothing of a closed chat, the own one, or one that is not sure', async () => {
+    const { post, marked } = await marker(MARKING, [...SAMPLE, { chat: GROUP, text: 'hi' }])
+    for (const chat of [CLINIC, HIDDEN, 'Hidden Test', ME, 'me', 'Ana']) {
+      expect(await post('read', { chat })).toEqual({ status: 404, body: { error: 'notFound' } })
+    }
+    expect((await post('read', { chat: 'Group Test' })).status).toBe(409)
+    expect((await post('read', {})).status).toBe(400)
+    expect(marked).toEqual([])
+  })
+
+  it('sending marks the chat, unless asked not to, and never the own one', async () => {
+    const { w, post, marked } = await marker(MARKING, THREE)
+    expect((await post('send', { chat: ANA, text: 'x', markRead: false })).body.markedRead).toBeNull()
+    expect((await post('send', { chat: 'me', text: 'x' })).body.markedRead).toBeNull()
+    expect((await post('send', { chat: ANA, text: 'x', markRead: 1 })).status).toBe(400)
+    expect(marked).toEqual([])
+    expect((await post('send', { chat: ANA, text: 'x' })).body.markedRead).toBe(true)
+    expect(marked).toHaveLength(1)
+    w.h.connection.markFails = true
+    expect(await post('send', { chat: ANA, text: 'x' })).toMatchObject({ status: 200, body: { markedRead: false } })
+    expect(await post('read', { chat: ANA })).toEqual({ status: 502, body: { error: 'markUnconfirmed' } })
+    w.h.connection.sendFails = true
+    w.h.connection.markFails = false
+    expect((await post('send', { chat: ANA, text: 'x' })).status).toBe(502)
+    expect(marked).toHaveLength(1)
+  })
+
+  it('says when it is not connected, and stops after 60 chats in 10 minutes', async () => {
+    const { w, post } = await marker()
+    for (let n = 0; n < 60; n++) expect((await post('read', { chat: ANA })).status).toBe(200)
+    expect(await post('read', { chat: ANA })).toEqual({ status: 429, body: { error: 'tooManyMarks' } })
+    const other = await marker()
+    other.w.h.connection.emit({ state: 'connecting' })
+    expect(await other.post('read', { chat: ANA })).toEqual({ status: 409, body: { error: 'notRunning' } })
+    expect(w.h.connection.markedRead).toHaveLength(60)
   })
 })

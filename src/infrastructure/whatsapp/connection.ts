@@ -73,10 +73,10 @@ export type HistorySyncListener = (progress: HistorySyncProgress) => void
 export const HISTORY_SYNC_RECENT = 3
 
 /**
- * The only things the adapter uses of a socket. Deliberately narrow: no way to touch presence or to send read
- * receipts. `sendTextToSelf` can only reach the account's own chat; `sendTextToChat` is what the owner asks to send to
- * one chat (opt-in, RF-85). A new capability is a
- * new, equally narrow method here, never the raw socket.
+ * The only things the adapter uses of a socket. Deliberately narrow: no way to touch presence. `sendTextToSelf` can only
+ * reach the account's own chat; `sendTextToChat` is what the owner asks to send to one chat (opt-in, RF-85) and
+ * `markReadInChat` the read receipts of a chat the owner asked for (opt-in, RF-86). A new capability is a new, equally
+ * narrow method here, never the raw socket.
  */
 export interface WhatsAppSocket {
   readonly ev: {
@@ -98,6 +98,11 @@ export interface WhatsAppSocket {
    * asked for. Rejects, sending nothing, for any other kind of id.
    */
   sendTextToChat(jid: string, text: string): Promise<void>
+  /**
+   * Tells WhatsApp that these messages were read (RF-86). Only `read-marker.ts` calls it. Rejects, sending nothing, when an
+   * id is not of a person or a group.
+   */
+  markReadInChat(messages: readonly ReadReceiptKey[]): Promise<void>
   /** Read-only query of the subject of a group. */
   groupMetadata(jid: string): Promise<{ readonly subject?: string | undefined }>
   /**
@@ -121,6 +126,13 @@ export interface WhatsAppSocket {
         }
       | undefined
   }
+}
+
+/** An incoming message to mark as read, with the chat and (in a group) the author as the platform names them. */
+export interface ReadReceiptKey {
+  readonly id: string
+  readonly chat: string
+  readonly sender: string | null
 }
 
 /** What it takes to ask the phone to upload a media again: the key of the message and the media it holds. */
@@ -276,9 +288,8 @@ export const backoffDelay = (policy: BackoffPolicy, attempt: number): number =>
  * into (a) status events and (b) calls to the capture use case, through the pure translation.
  *
  * It is read only (RNF-17) except for a message the owner asked to send to one chat, through `anyChat()` (opt-in, RF-85),
- * and the digest sent to the account's own chat, through `selfChat()`,
- * which `WhatsAppSelfChatDelivery` uses. It never sends anything else, never touches presence, never sends read
- * receipts, and the socket is created with `markOnlineOnConnect: false` (see `baileys-socket.ts`).
+ * the read receipts of a chat, through `readMarker()` (opt-in, RF-86), and the digest sent to the account's own chat,
+ * through `selfChat()`, which `WhatsAppSelfChatDelivery` uses. It never sends anything else, never touches presence, and the socket is created with `markOnlineOnConnect: false` (see `baileys-socket.ts`).
  *
  * Audios (RF-15): with `media` set it downloads the audios that arrive while connected, one at a time and in the
  * background. The download never asks the sender to upload an expired media again (that would be a message out): such
@@ -452,6 +463,18 @@ export class WhatsAppConnection {
         return socket.user
       },
       sendTextToChat: (jid, text) => socket.sendTextToChat(jid, text),
+    }
+  }
+
+  /** What `read-marker.ts` may use of the live socket (RF-86). Null unless the connection is open. */
+  readMarker(): Pick<WhatsAppSocket, 'user' | 'markReadInChat'> | null {
+    const socket = this.session?.socket
+    if (socket === undefined || this.current.state !== 'connected') return null
+    return {
+      get user() {
+        return socket.user
+      },
+      markReadInChat: (messages) => socket.markReadInChat(messages),
     }
   }
 

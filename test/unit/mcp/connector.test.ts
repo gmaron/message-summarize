@@ -164,7 +164,7 @@ describe('the door of the connector (RF-84)', () => {
     expect((await rpc('tools/list', {}, code)).status).toBe(401)
   })
 
-  it('offers reading, and one tool that sends and says so (RF-85)', async () => {
+  it('offers reading, and two tools that change something and say so (RF-85, RF-86)', async () => {
     const { rpc } = await connector()
     const { result } = (await rpc('tools/list')).body
     const tools = result?.tools as { name: string; annotations: { readOnlyHint: boolean }; inputSchema: unknown }[]
@@ -176,9 +176,10 @@ describe('the door of the connector (RF-84)', () => {
       'ask_chats',
       'get_answer',
       'send_message',
+      'mark_read',
     ])
-    expect(tools.filter((t) => !t.annotations.readOnlyHint).map((t) => t.name)).toEqual(['send_message'])
-    expect(tools.at(-1)?.annotations).toMatchObject({ destructiveHint: true, openWorldHint: true })
+    expect(tools.filter((t) => !t.annotations.readOnlyHint).map((t) => t.name)).toEqual(['send_message', 'mark_read'])
+    expect(tools.at(-2)?.annotations).toMatchObject({ destructiveHint: true, openWorldHint: true })
     expect(JSON.stringify(tools)).not.toContain('deliver')
     expect((await rpc('tools/call', { name: 'constructor' })).body.error?.code).toBe(-32602)
     const start = (await rpc('initialize', { protocolVersion: '2025-06-18' })).body.result
@@ -334,5 +335,32 @@ describe('send_message (RF-85)', () => {
     const { call, w } = await sending()
     w.h.connection.sendFails = true
     expect(await call('send_message', { chat: ANA, message: 'x' })).toContain('MAY have been sent')
+  })
+})
+
+describe('mark_read (RF-86)', () => {
+  async function marking(connectorConfig: Record<string, unknown>) {
+    const c = await connector({ ...CONFIG, connector: connectorConfig }, true)
+    c.w.h.connection.emit({ state: 'connected' })
+    return { ...c, marked: c.w.h.connection.markedRead }
+  }
+
+  it('marks a chat on request, and with a message unless told not to', async () => {
+    const { call, marked } = await marking({ sendMessages: true, markRead: true })
+    expect(await call('mark_read', { chat: 'ana test' })).toContain('Marked as read in account alpha')
+    expect(await call('send_message', { chat: ANA, message: 'x', mark_read: false })).not.toContain('marked as read')
+    expect(marked).toHaveLength(1)
+    expect(await call('send_message', { chat: ANA, message: 'x' })).toContain('The chat was marked as read')
+    expect(marked).toHaveLength(2)
+  })
+
+  it('says it is off, that a chat is not sure, and that only the mark failed', async () => {
+    const off = await marking({ sendMessages: true })
+    expect(await off.call('mark_read', { chat: ANA })).toContain('turned off')
+    const { call, w } = await marking({ sendMessages: true, markRead: true })
+    expect(await call('mark_read', { chat: 'ana' })).toContain('Nothing was marked')
+    w.h.connection.markFails = true
+    expect(await call('mark_read', { chat: ANA })).toContain('may still be unread')
+    expect(await call('send_message', { chat: ANA, message: 'x' })).toContain('could NOT be marked')
   })
 })

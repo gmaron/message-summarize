@@ -20,6 +20,7 @@ export {
 } from './conversation-directory.js'
 export { type Database, type OpenDatabaseOptions, openDatabase } from './database.js'
 export {
+  type IncomingMessage,
   MAX_SEARCH_CONTEXT,
   type MessagePosition,
   type ReadableChat,

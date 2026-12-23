@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
 import type { CaptureMessages } from '../../src/application/capture-messages.js'
-import type { WhatsAppSocket } from '../../src/infrastructure/whatsapp/connection.js'
+import type { ReadReceiptKey, WhatsAppSocket } from '../../src/infrastructure/whatsapp/connection.js'
 import type { SocketFactory, SocketSession } from '../../src/infrastructure/whatsapp/index.js'
 import { selfChatJid } from '../../src/infrastructure/whatsapp/jid.js'
 
@@ -72,6 +72,7 @@ const ALLOWED_SOCKET_MEMBERS = new Set([
   'signalRepository',
   'sendTextToSelf',
   'sendTextToChat',
+  'markReadInChat',
   'openAudio',
 ])
 
@@ -92,6 +93,8 @@ export interface FakeSocket {
   groupQueries: string[]
   /** What `sendTextToSelf` sent. `to` is where the real wrapper would send it: the own phone-number JID of `user`. */
   sent: { to: string; text: string }[]
+  /** The read receipts `markReadInChat` sent. */
+  markedRead: (readonly ReadReceiptKey[])[]
   /** Makes `sendTextToSelf` reject, as a failed send does. */
   sendFails: boolean
   /** What `openAudio` streams. Null: the media is gone and the download fails. */
@@ -122,6 +125,7 @@ export function fakeSocket(): FakeSocket {
     phoneToLid: {},
     groupQueries: [],
     sent: [],
+    markedRead: [],
     sendFails: false,
     audioBytes: Buffer.from('fake ogg bytes'),
     audioRequests: [],
@@ -156,6 +160,9 @@ export function fakeSocket(): FakeSocket {
     sendTextToChat: async (to: string, text: string) => {
       if (state.sendFails) throw new Error('send failed')
       state.sent.push({ to, text })
+    },
+    markReadInChat: async (messages: readonly ReadReceiptKey[]) => {
+      state.markedRead.push(messages)
     },
     signalRepository: {
       lidMapping: {

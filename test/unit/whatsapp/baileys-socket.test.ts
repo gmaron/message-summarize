@@ -85,7 +85,10 @@ vi.mock('baileys', async (importOriginal) => {
         made.messages.push(args)
       },
       sendPresenceUpdate: () => made.sent.push('sendPresenceUpdate'),
-      readMessages: () => made.sent.push('readMessages'),
+      readMessages: async (keys: unknown) => {
+        made.sent.push('readMessages')
+        made.messages.push([keys])
+      },
     }
   }
   const downloadContentFromMessage = async (...args: unknown[]) => {
@@ -231,6 +234,7 @@ describe('the Baileys socket configuration (RF-16, RNF-17)', () => {
       'end',
       'ev',
       'groupMetadata',
+      'markReadInChat',
       'openAudio',
       'requestAudioReupload',
       'sendTextToChat',
@@ -327,6 +331,34 @@ describe('sendTextToChat (RF-85, RNF-17)', () => {
   )
 })
 
+describe('markReadInChat (RF-86, RNF-17)', () => {
+  it('sends the receipts with the chat and the author as given, and nothing else', async () => {
+    const { session } = await create()
+    await session.socket.markReadInChat([
+      { id: 'a', chat: '99900000001@lid', sender: null },
+      { id: 'b', chat: '120363146125332922@g.us', sender: '99900000002@lid' },
+    ])
+    expect(made.messages).toEqual([
+      [
+        [
+          { remoteJid: '99900000001@lid', id: 'a', fromMe: false },
+          { remoteJid: '120363146125332922@g.us', id: 'b', fromMe: false, participant: '99900000002@lid' },
+        ],
+      ],
+    ])
+    expect(made.sent).toEqual(['readMessages'])
+  })
+
+  it.each([
+    { id: 'a', chat: 'status@broadcast', sender: null },
+    { id: 'a', chat: '120363146125332922@g.us', sender: 'hello' },
+  ])('rejects %j and sends nothing', async (key) => {
+    const { session } = await create()
+    await expect(session.socket.markReadInChat([key])).rejects.toThrow()
+    expect(made.sent).toEqual([])
+  })
+})
+
 describe('the LID mapping of the narrow socket (RNF-01, RNF-17)', () => {
   it('exposes only local lookups: no method that can query WhatsApp', async () => {
     const { session } = await create()
@@ -337,6 +369,7 @@ describe('the LID mapping of the narrow socket (RNF-01, RNF-17)', () => {
         'end',
         'ev',
         'groupMetadata',
+        'markReadInChat',
         'openAudio',
         'requestAudioReupload',
         'sendTextToChat',

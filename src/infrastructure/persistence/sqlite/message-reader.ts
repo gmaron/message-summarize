@@ -30,6 +30,14 @@ export interface SearchHit extends SequencedMessage {
   readonly after: readonly Message[]
 }
 
+/** A message somebody else wrote: its id and author, and the chat and author as the platform wrote them (null: not kept). */
+export interface IncomingMessage {
+  readonly id: string
+  readonly senderId: string | null
+  readonly keyChat: string | null
+  readonly keySender: string | null
+}
+
 export interface ReadRange {
   /** The ONLY conversations that are read. An empty list reads nothing. */
   readonly chats: readonly string[]
@@ -180,6 +188,28 @@ export class SqliteMessageReader {
       )
       .all(conversationId, limit) as unknown as MessageRow[]
     return rows.map(toMessage)
+  }
+
+  /** The latest messages of a chat that other people wrote, the newest first, with what a read receipt needs (RF-86). */
+  lastIncoming(conversationId: string, limit: number): readonly IncomingMessage[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, sender_id, key_chat, key_sender FROM messages
+         WHERE conversation_id = ? AND from_me = 0 AND kind <> 'other'
+         ORDER BY timestamp DESC, seq DESC LIMIT ?`,
+      )
+      .all(conversationId, limit) as unknown as {
+      id: string
+      sender_id: string | null
+      key_chat: string | null
+      key_sender: string | null
+    }[]
+    return rows.map((row) => ({
+      id: row.id,
+      senderId: row.sender_id,
+      keyChat: row.key_chat,
+      keySender: row.key_sender,
+    }))
   }
 
   /** Every text the owner wrote, to tell the mass messages. */

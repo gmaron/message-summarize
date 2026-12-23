@@ -4,6 +4,7 @@ import {
   SqliteCaptureWriter,
   SqliteConversationPurge,
   SqliteDigestSource,
+  SqliteMessageReader,
 } from '../../../src/infrastructure/persistence/sqlite/index.js'
 import { TempDatabase } from '../../support/persistence-backends.js'
 import { message } from '../domain/factories.js'
@@ -229,5 +230,19 @@ describe('poll votes', () => {
       { poll_id: 'P', sender_id: 'p1', timestamp: 5, raw: '{"vote":1}' },
       { poll_id: 'P', sender_id: 'p1', timestamp: 6, raw: '{"vote":1}' },
     ])
+  })
+})
+
+describe('the key of a message as the platform wrote it (RF-86)', () => {
+  const keyOf = (reader: SqliteMessageReader) => reader.lastIncoming('c1', 1)[0]
+
+  it('is kept, is filled in by a replay and is not changed by a later one', () => {
+    const { writer, db } = open()
+    const reader = new SqliteMessageReader(db)
+    writer.insertMessage(message({ id: 'a' }))
+    expect(keyOf(reader)).toMatchObject({ id: 'a', keyChat: null, keySender: null })
+    writer.insertMessage(message({ id: 'a' }), {}, 'none', { key: { chat: '1@lid', sender: null } })
+    writer.insertMessage(message({ id: 'a' }), {}, 'none', { key: { chat: '2@lid', sender: '3@lid' } })
+    expect(keyOf(reader)).toMatchObject({ keyChat: '1@lid', keySender: null })
   })
 })

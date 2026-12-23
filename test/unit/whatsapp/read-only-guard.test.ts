@@ -69,12 +69,16 @@ const OFFLINE_BATCH_FUNCTION = /async function requestOfflineBatch\([^)]*\)[^{]*
 
 const CHAT_SEND_FUNCTION = /async function sendTextToChat\([^)]*\)[^{]*\{\n([\s\S]*?)\n\}\n/
 
+/** The read receipts of a chat (RF-86, opt-in): `readMessages` may appear in the body of `markReadInChat` only. */
+const MARK_READ_FUNCTION = /async function markReadInChat\([^)]*\)[^{]*\{\n([\s\S]*?)\n\}\n/
+
 function splitAllowedSender(source: string): { rest: string; body: string | null } {
   const match = SEND_FUNCTION.exec(code(source))
   const rest = code(source)
     .replace(REUPLOAD_FUNCTION, '')
     .replace(OFFLINE_BATCH_FUNCTION, '')
     .replace(CHAT_SEND_FUNCTION, '')
+    .replace(MARK_READ_FUNCTION, '')
   if (match === null) return { rest, body: null }
   return { rest: rest.replace(SEND_FUNCTION, ''), body: match[1] ?? '' }
 }
@@ -135,6 +139,20 @@ describe('the adapter is read only (RNF-17)', () => {
     expect(body).not.toMatch(/\b(sendPresenceUpdate|readMessages|relayMessage|sendReceipt|sendNode)\b/)
     const naming = files.filter((file) => /\bsendTextToChat\b/.test(code(readFileSync(join(dir, file), 'utf-8'))))
     expect(naming.sort()).toEqual(['baileys-socket.ts', 'chat-sender.ts', 'connection.ts'])
+  })
+
+  it('readMessages appears once, inside markReadInChat, which checks the ids and has one caller (RF-86)', () => {
+    const occurrences = files.flatMap((file) => {
+      const count = (code(readFileSync(join(dir, file), 'utf-8')).match(/\breadMessages\b/g) ?? []).length
+      return count === 0 ? [] : [`${file}:${count}`]
+    })
+    expect(occurrences).toEqual([`${SEND_FILE}:1`])
+    const body = MARK_READ_FUNCTION.exec(code(readFileSync(join(dir, SEND_FILE), 'utf-8')))?.[1] ?? ''
+    expect(body).toMatch(/^\s*if \(!messages\.every\(.*isMessageableJid/)
+    expect(body).toMatch(/socket\.readMessages\(/)
+    expect(body).not.toMatch(/\b(sendMessage|sendPresenceUpdate|relayMessage|sendReceipts?|sendNode|chatModify)\b/)
+    const naming = files.filter((file) => /\bmarkReadInChat\b/.test(code(readFileSync(join(dir, file), 'utf-8'))))
+    expect(naming.sort()).toEqual(['baileys-socket.ts', 'connection.ts', 'read-marker.ts'])
   })
 
   it('the sender sends to the jid it computes from the authenticated user, as plain text, and nothing else', () => {
