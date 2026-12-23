@@ -22,6 +22,12 @@
     "web": {
       "favicon": "./assets/favicon.png"
     },
-    "plugins": ["expo-dev-client", "expo-sqlite", "expo-secure-store", "react-native-quick-crypto"]
+    "plugins": ["expo-dev-client", "expo-sqlite", "expo-secure-store", "react-native-quick-crypto"],
+    "extra": {
+      "eas": {
+        "projectId": "da1e1ed7-7c0b-4bd5-9ce6-3933b742a629"
+      }
+    },
+    "owner": "gmaron"
   }
 }
