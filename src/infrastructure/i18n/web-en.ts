@@ -61,6 +61,9 @@ export const webEn: WebTexts = {
     sendingOff: 'Sending messages from the connector is turned off in this installation.',
     ambiguousChat: 'That name is not enough to be sure which chat it is.',
     tooManyMessages: 'Too many messages were sent in the last minutes. Wait before sending another.',
+    markReadOff: 'Marking as read from the connector is turned off.',
+    tooManyMarks: 'Too many chats were marked in the last minutes. Wait before marking another.',
+    markUnconfirmed: 'WhatsApp did not confirm the mark: the chat may still be unread. It can be tried again.',
     sendUnconfirmed: 'WhatsApp did not confirm the message: it may have been sent. Check the chat before trying again.',
     noMessages:
       'There are no messages for this request in that period (or in those chats). Try another period or another selection of messages.',

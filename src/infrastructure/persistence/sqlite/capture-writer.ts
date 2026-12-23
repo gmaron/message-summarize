@@ -260,8 +260,9 @@ export class SqliteCaptureWriter {
       .prepare(
         `INSERT INTO messages
            (conversation_id, id, sender_id, sender_name, sender_address, from_me, timestamp, kind, text, transcript, read,
-            edited_at, raw, quoted_id, quoted_kind, quoted_text, quoted_from_status, forwarded, is_view_once)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            edited_at, raw, quoted_id, quoted_kind, quoted_text, quoted_from_status, forwarded, is_view_once,
+            key_chat, key_sender)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (conversation_id, id) DO UPDATE SET
            sender_id = CASE WHEN ${FORGED} THEN excluded.sender_id ELSE messages.sender_id END,
            sender_address = CASE WHEN ${FORGED} THEN excluded.sender_address ELSE messages.sender_address END,
@@ -288,7 +289,11 @@ export class SqliteCaptureWriter {
                                      ELSE MAX(messages.quoted_from_status, excluded.quoted_from_status) END,
            forwarded = CASE WHEN ${FORGED} THEN excluded.forwarded ELSE MAX(messages.forwarded, excluded.forwarded) END,
            is_view_once = CASE WHEN ${FORGED} THEN excluded.is_view_once
-                               ELSE MAX(messages.is_view_once, excluded.is_view_once) END`,
+                               ELSE MAX(messages.is_view_once, excluded.is_view_once) END,
+           key_sender = CASE WHEN ${FORGED} OR messages.key_chat IS NULL THEN excluded.key_sender
+                             ELSE messages.key_sender END,
+           key_chat = CASE WHEN ${FORGED} THEN excluded.key_chat
+                           ELSE COALESCE(messages.key_chat, excluded.key_chat) END`,
       )
       .run(
         message.conversationId,
@@ -310,6 +315,8 @@ export class SqliteCaptureWriter {
         extras?.quoted?.fromStatus ? 1 : 0,
         extras?.forwarded ? 1 : 0,
         extras?.viewOnce ? 1 : 0,
+        extras?.key?.chat ?? null,
+        extras?.key?.sender ?? null,
       )
     return isNew
   }

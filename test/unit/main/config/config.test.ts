@@ -81,7 +81,7 @@ describe('parseConfig defaults', () => {
       },
       imageReading: { enabled: false, historyDays: 7, timeoutMs: 180_000 },
       web: { enabled: true, host: '127.0.0.1', port: 8787, allowedHosts: [] },
-      connector: { includeLocalOnly: false, sendMessages: false },
+      connector: { includeLocalOnly: false, sendMessages: false, markRead: false },
       logs: { maxBytes: 52_428_800 },
     })
   })
@@ -509,17 +509,19 @@ describe('the web section (RNF-03)', () => {
 describe('the connector section (RF-84)', () => {
   it('leaves the local only chats out unless the installation says otherwise', () => {
     const on = parse({ connector: { includeLocalOnly: true } })
-    expect(on.ok && on.value.connector).toEqual({ includeLocalOnly: true, sendMessages: false })
+    expect(on.ok && on.value.connector).toEqual({ includeLocalOnly: true, sendMessages: false, markRead: false })
     const none = parse({ connector: {} })
-    expect(none.ok && none.value.connector).toEqual({ includeLocalOnly: false, sendMessages: false })
+    expect(none.ok && none.value.connector).toEqual({ includeLocalOnly: false, sendMessages: false, markRead: false })
     expect(issuesOf({ connector: { includeLocalOnly: 'yes' } })).toEqual([
       { option: 'connector.includeLocalOnly', code: 'notBoolean' },
     ])
     const send = parse({ connector: { sendMessages: true } })
-    expect(send.ok && send.value.connector).toEqual({ includeLocalOnly: false, sendMessages: true })
+    expect(send.ok && send.value.connector).toEqual({ includeLocalOnly: false, sendMessages: true, markRead: false })
     expect(issuesOf({ connector: { sendMessages: 1 } })).toEqual([
       { option: 'connector.sendMessages', code: 'notBoolean' },
     ])
+    const read = parse({ connector: { markRead: true } })
+    expect(read.ok && read.value.connector).toEqual({ includeLocalOnly: false, sendMessages: false, markRead: true })
     expect(issuesOf({ connector: { other: 1 } })).toEqual([{ option: 'connector.other', code: 'unknownOption' }])
   })
 })

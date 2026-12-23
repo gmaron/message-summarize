@@ -5,11 +5,12 @@ import { findMassTexts } from '../../domain/mass.js'
 import type { Message, UnreadState } from '../../domain/model.js'
 import { contactLabel, labelName, resolveConversationName, senderLabel } from '../../domain/names.js'
 import { foldText, searchTerms } from '../../domain/text-search.js'
-import { getCatalog } from '../../infrastructure/i18n/index.js'
+import { getCatalog, type WebErrorCode } from '../../infrastructure/i18n/index.js'
 import { OLLAMA_PROVIDER } from '../../infrastructure/llm/ollama-summarizer.js'
 import {
   type Database,
   type DigestRun,
+  type IncomingMessage,
   type MessagePosition,
   type ReadableChat,
   SqliteAccountIdentity,
@@ -55,6 +56,10 @@ const MAX_SEND_CHARS = 4_000
  */
 export const SEND_LIMIT = 10
 export const SEND_WINDOW_MS = 600_000
+/** How many chats an account can mark as read in the same window (RF-86). */
+export const MARK_READ_LIMIT = 60
+/** The most messages of a chat that are marked one by one: reading a message already means having read the ones before. */
+const MAX_MARKED = 100
 
 /** A chat of the account, and whether the connector may read it. A closed one never leaves this file. */
 interface NamedChat extends OpenChat {
@@ -72,6 +77,7 @@ const hasUnread = (unread: UnreadState): boolean =>
  * - a "local only" chat (RF-43) is treated the same, unless the installation sets `connector.includeLocalOnly`; then it
  *   goes out marked `localOnly`, so the assistant knows it is sensitive;
  * - a message can be sent only to one of those same chats or to the own one, and only with `connector.sendMessages` (RF-85);
+ * - a chat can be marked as read only if it is one of those same chats, and only with `connector.markRead` (RF-86);
  * - everything reads through `openChats`, so there is one place to get this right;
  * - the privacy lists are read from the files on every request: a mark applies to the next one.
  *
@@ -87,8 +93,27 @@ export function readerRoutes(source: ReaderRoutesSource): Route[] {
   const started = new Map<string, Map<number, boolean>>()
   /** When the latest messages to chats were tried, by account. Only in memory: a restart starts it again. */
   const sends = new Map<string, number[]>()
+  /** The same for the chats marked as read on request. */
+  const marks = new Map<string, number[]>()
   const accountKey = (id: string): string =>
     `${id} ${source.installation.accounts().find((row) => row.id === id)?.createdAt ?? ''}`
+
+  /** Counts one more action of the account in the window, before it is done, so requests at the same time count too. */
+  function countAction(log: Map<string, number[]>, id: string, limit: number, code: WebErrorCode): void {
+    const now = Date.now()
+    const recent = (log.get(accountKey(id)) ?? []).filter((at) => now - at < SEND_WINDOW_MS)
+    if (recent.length >= limit) throw new HttpError(429, code)
+    log.set(accountKey(id), [...recent, now])
+  }
+
+  /**
+   * What to mark so that a chat ends up read: the messages that count as unread, and at least the newest one. The count can
+   * be 0 here while the phone still shows the chat as unread, after an answer sent from this program.
+   */
+  function toMark(db: Database, chat: OpenChat): readonly IncomingMessage[] {
+    const unread = chat.unread.kind === 'count' ? chat.unread.count : 0
+    return new SqliteMessageReader(db).lastIncoming(chat.id, Math.min(MAX_MARKED, Math.max(1, unread)))
+  }
 
   async function configOf(id: string): Promise<AppConfig> {
     const loaded = await loadEffectiveConfig(ctx.layout.configFile, accountLayoutOf(ctx.layout, id).configFile)
@@ -382,11 +407,12 @@ export function readerRoutes(source: ReaderRoutesSource): Route[] {
         const id = knownAccount(source, params)
         const config = await configOf(id)
         if (!config.connector.sendMessages) throw new HttpError(403, 'sendingOff')
-        const { chat: wanted, text } = (body ?? {}) as { chat?: unknown; text?: unknown }
+        const { chat: wanted, text, markRead } = (body ?? {}) as { chat?: unknown; text?: unknown; markRead?: unknown }
         if (typeof wanted !== 'string' || wanted.trim() === '') throw new HttpError(400, 'invalidRequest')
         if (typeof text !== 'string' || text.trim() === '' || text.length > MAX_SEND_CHARS) {
           throw new HttpError(400, 'invalidRequest')
         }
+        if (markRead !== undefined && typeof markRead !== 'boolean') throw new HttpError(400, 'invalidRequest')
         const found = await withDatabase(id, (db): Recipient | OwnRecipient => {
           const own = new SqliteAccountIdentity(db).get()
           if (own !== null && isOwnChat(own, wanted)) return { kind: 'own', id: own }
@@ -396,19 +422,53 @@ export function readerRoutes(source: ReaderRoutesSource): Route[] {
         if (found.kind === 'unsure') throw new HttpError(409, 'ambiguousChat')
         const target = found.kind === 'own' ? found.id : found.chat.id
 
-        const now = Date.now()
-        const recent = (sends.get(accountKey(id)) ?? []).filter((at) => now - at < SEND_WINDOW_MS)
-        if (recent.length >= SEND_LIMIT) throw new HttpError(429, 'tooManyMessages')
-        // Counted before it is sent, so requests at the same time count too.
-        sends.set(accountKey(id), [...recent, now])
+        countAction(sends, id, SEND_LIMIT, 'tooManyMessages')
+        // Looked at before sending: what arrives after the message was not there to be read.
+        const read =
+          found.kind === 'own' || !config.connector.markRead || markRead === false
+            ? null
+            : { chat: found.chat, targets: (await withDatabase(id, (db) => toMark(db, found.chat))) ?? [] }
         const sent = await host.sendToChat(id, target, text)
         if (!sent.ok) {
           if (sent.error === 'unconfirmed') throw new HttpError(502, 'sendUnconfirmed')
           throw new HttpError(409, 'notRunning')
         }
+        // The message is out: whatever happens with the mark is told, and is not a failure of the sending (RF-86).
+        const marked =
+          read === null
+            ? null
+            : read.targets.length === 0 || (await host.markRead(id, read.chat.conversation, read.targets)).ok
         // The own chat is named "me", without its number: the connector never gives it otherwise.
         const own = { id: OWN_CHAT, name: OWN_CHAT, isGroup: false, localOnly: false }
-        return { body: { chat: found.kind === 'own' ? own : chatView(found.chat) } }
+        return { body: { chat: found.kind === 'own' ? own : chatView(found.chat), markedRead: marked } }
+      },
+    },
+    {
+      // RF-86: one chat, named like the one a message goes to. The own chat is not there: it is never read.
+      method: 'POST',
+      path: '/api/accounts/:id/reader/read',
+      handler: async ({ params, body }) => {
+        const id = knownAccount(source, params)
+        const config = await configOf(id)
+        if (!config.connector.markRead) throw new HttpError(403, 'markReadOff')
+        const { chat: wanted } = (body ?? {}) as { chat?: unknown }
+        if (typeof wanted !== 'string' || wanted.trim() === '') throw new HttpError(400, 'invalidRequest')
+        const found = await withDatabase(id, (db) => {
+          const recipient = recipientOf(allChats(db, id, config), wanted)
+          return { recipient, targets: recipient.kind === 'one' ? toMark(db, recipient.chat) : [] }
+        })
+        if (found === null || found.recipient.kind === 'none') throw new HttpError(404, 'notFound')
+        if (found.recipient.kind === 'unsure') throw new HttpError(409, 'ambiguousChat')
+        const { chat } = found.recipient
+        if (found.targets.length > 0) {
+          countAction(marks, id, MARK_READ_LIMIT, 'tooManyMarks')
+          const marked = await host.markRead(id, chat.conversation, found.targets)
+          if (!marked.ok) {
+            if (marked.error === 'unconfirmed') throw new HttpError(502, 'markUnconfirmed')
+            throw new HttpError(409, 'notRunning')
+          }
+        }
+        return { body: { chat: chatView(chat) } }
       },
     },
     {

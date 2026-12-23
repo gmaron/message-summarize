@@ -205,9 +205,18 @@ export interface ConnectorConfig {
    * owner asks the assistant for it (RF-85). Default false: nothing goes to anybody else.
    */
   readonly sendMessages: boolean
+  /**
+   * Opt-in, owner-approved exception to RNF-17: the connector can mark a chat as read when the owner asks for it, or when it
+   * sends a message there (RF-86). The other side may see it (the blue ticks). Default false.
+   */
+  readonly markRead: boolean
 }
 
-export const DEFAULT_CONNECTOR: ConnectorConfig = { includeLocalOnly: false, sendMessages: false }
+export const DEFAULT_CONNECTOR: ConnectorConfig = {
+  includeLocalOnly: false,
+  sendMessages: false,
+  markRead: false,
+}
 
 /** The daemon's log files (RNF-12). Only the installation's config.json sets it: an account cannot. */
 export interface LogsConfig {
@@ -342,7 +351,7 @@ const PROVIDER_KEYS = new Set([
 const GENERIC_CLI_KEYS = new Set(['command', 'timeoutMs', 'acknowledgeRisk'])
 const CLAUDE_CLI_KEYS = new Set(['command', 'model', 'timeoutMs'])
 const WEB_KEYS = new Set(['enabled', 'host', 'port', 'allowedHosts'])
-const CONNECTOR_KEYS = new Set(['includeLocalOnly', 'sendMessages'])
+const CONNECTOR_KEYS = new Set(['includeLocalOnly', 'sendMessages', 'markRead'])
 const LOGS_KEYS = new Set(['maxBytes'])
 const OLLAMA_KEYS = new Set(['baseUrl', 'model', 'numCtx', 'keepAlive', 'timeoutMs'])
 const OPENAI_KEYS = new Set(['baseUrl', 'model', 'timeoutMs', 'structuredOutput'])
@@ -785,6 +794,7 @@ export function parseConfig(
   }
   const connectorLocalOnly = connectorFlag('includeLocalOnly')
   const connectorSend = connectorFlag('sendMessages')
+  const connectorMarkRead = connectorFlag('markRead')
 
   const logsObj = section(input, 'logs', 'logs', LOGS_KEYS)
   const logsMaxBytes = ((): number | undefined => {
@@ -816,6 +826,7 @@ export function parseConfig(
     localOnlyPatterns === undefined ||
     connectorLocalOnly === undefined ||
     connectorSend === undefined ||
+    connectorMarkRead === undefined ||
     askHints === undefined ||
     askPresets === undefined ||
     promptFile === undefined ||
@@ -931,7 +942,7 @@ export function parseConfig(
     },
     imageReading: { enabled: imageEnabled, historyDays: imageHistoryDays, timeoutMs: imageTimeout },
     web: { enabled: webEnabled, host: webHost ?? DEFAULT_WEB.host, port: webPort, allowedHosts: webAllowedHosts },
-    connector: { includeLocalOnly: connectorLocalOnly, sendMessages: connectorSend },
+    connector: { includeLocalOnly: connectorLocalOnly, sendMessages: connectorSend, markRead: connectorMarkRead },
     logs: { maxBytes: logsMaxBytes },
   })
 }

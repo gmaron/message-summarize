@@ -4,7 +4,9 @@ import { exactIdOf, hasIdPattern, idPattern } from '../../domain/exclusion.js'
 import { err, type Result } from '../../domain/result.js'
 import { mergeByTime, scheduleToCron } from '../../domain/schedule.js'
 import { getCatalog, type Language, type LinkErrorCode } from '../../infrastructure/i18n/index.js'
+import { SqliteMessageReader } from '../../infrastructure/persistence/sqlite/index.js'
 import { type ChatSendFailure, sendToChat } from '../../infrastructure/whatsapp/chat-sender.js'
+import { markRead, type ReadMarkFailure, type ReadTarget } from '../../infrastructure/whatsapp/read-marker.js'
 import {
   type AppConfig,
   configStamp,
@@ -583,6 +585,38 @@ export class DaemonHost {
     const result = await sendToChat(unit.connection, unit.runtime.identity, conversationId, text)
     if (result.ok) this.ctx.logger.info('chat.sent', { account: id })
     else this.ctx.logger.warn('chat.sendFailed', { account: id, reason: result.error })
+    return result
+  }
+
+  /**
+   * Marks messages of one chat as read, on the owner's phone too (RF-86), and then here. `targets` are the newest incoming
+   * ones, the newest first. The caller checks the opt-in and the chat. Never logs either.
+   */
+  async markRead(
+    id: string,
+    chat: { readonly id: string; readonly isGroup: boolean },
+    targets: readonly ReadTarget[],
+  ): Promise<Result<void, ReadMarkFailure>> {
+    const unit = this.units.get(id)
+    if (unit === undefined || unit.daemon.blocked !== null) return err('notConnected')
+    const result = await markRead(unit.connection, unit.runtime.identity, chat.id, targets)
+    if (!result.ok) {
+      this.ctx.logger.warn('chat.markReadFailed', { account: id, reason: result.error })
+      return result
+    }
+    this.ctx.logger.info('chat.markedRead', { account: id })
+    // WhatsApp does not tell this device what it said itself. A failure here is only a count that stays behind.
+    try {
+      const where = { conversationId: chat.id, isGroup: chat.isGroup }
+      const { capture, db } = unit.runtime
+      await capture.messagesRead({ ...where, messageIds: targets.map((target) => target.id) })
+      // One that arrived meanwhile is still unread.
+      if (new SqliteMessageReader(db).lastIncoming(chat.id, 1)[0]?.id === targets[0]?.id) {
+        await capture.unreadChanged({ ...where, state: { kind: 'count', count: 0 } })
+      }
+    } catch {
+      this.ctx.logger.warn('chat.markReadFailed', { account: id, reason: 'notStored' })
+    }
     return result
   }
 

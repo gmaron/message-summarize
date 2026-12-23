@@ -67,6 +67,24 @@ describe('extras of a captured message (RF-18)', () => {
     expect(JSON.parse(event?.extras?.raw as string).imageMessage.caption).toBe('mirá')
   })
 
+  it('keeps the chat and the author as WhatsApp wrote them, before the LID becomes a number (RF-86)', async () => {
+    const { translator, calls } = setup()
+    const lid = '99900000001@lid'
+    await translator.messagesUpsert({
+      type: 'notify',
+      messages: [
+        msg('K1', lid, { conversation: 'a' }, { key: { remoteJid: lid, remoteJidAlt: ANA, id: 'K1' } }),
+        msg('K2', GROUP, { conversation: 'b' }, { key: { remoteJid: GROUP, participant: lid, id: 'K2' } }),
+      ],
+    })
+    const received = events<MessageReceived>(calls, 'receiveMessage')
+    expect(received[0]?.message.conversationId).toBe(ANA)
+    expect(received.map((e) => e.extras?.key)).toEqual([
+      { chat: lid, sender: null },
+      { chat: GROUP, sender: lid },
+    ])
+  })
+
   it('stores a type that is not handled as kind other with its raw content, and drops protocol traffic', async () => {
     const { translator, calls } = setup()
     await translator.messagesUpsert({

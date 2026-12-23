@@ -39,7 +39,7 @@ error until the first ends.
 
 `msum-mcp-http.mjs` is another server, for an assistant in the cloud. Unlike the one above it hands over the **literal
 messages** of the chats, so their text leaves this machine and stays in the conversations of the assistant. It is read
-only, except for `send_message`, which is off by default.
+only, except for `send_message` and `mark_read`, which are off by default.
 
 | Tool | What it does |
 |---|---|
@@ -49,6 +49,7 @@ only, except for `send_message`, which is off by default.
 | `search_messages` | Words in messages and transcripts, with the messages around each result. |
 | `ask_chats` / `get_answer` | A question to the daemon's own model over a period, and its answer, apart: claude.ai cuts a call after 240 s. |
 | `send_message` | Sends a text to one contact or group you already have a chat with. Off by default, see below. |
+| `mark_read` | Marks one chat as read, on your phone too. Off by default, see below. |
 
 Accounts, chats and digests are resources, and there are three prompts, in the language of the installation.
 
@@ -69,6 +70,16 @@ answers "turned off" until the installation's `config.json` says so:
 It reaches only the chats the connector can read and your own chat (`me`, or your number), which it can write to but never read, at most 10 messages every 10 minutes per account. Keep the tool on "ask for
 approval" in the assistant and read the chat and the text before you accept: a message cannot be undone, and WhatsApp may ban
 numbers that send through an unofficial client.
+
+**Marking as read.** `mark_read` marks one chat as read when you ask, and `send_message` does the same with the chat it writes to
+(unless it is told `mark_read: false`). Both do nothing until the installation's `config.json` says so:
+
+```json
+"connector": { "sendMessages": true, "markRead": true }
+```
+
+It is WhatsApp's own read receipt: the other person sees the blue ticks, unless you turned read receipts off in WhatsApp. Reading
+a chat through the connector never marks it.
 
 **Prompt injection.** Anyone who writes to you can write instructions for the assistant. The connector marks all chat text as
 untrusted, which lowers the risk but does not remove it. Mind what other tools the same assistant has.

@@ -9,6 +9,7 @@ import { ok } from '../../src/domain/result.js'
 import type {
   HistorySyncListener,
   HistorySyncProgress,
+  ReadReceiptKey,
   WhatsAppSocket,
   WhatsAppStatus,
   WhatsAppStatusListener,
@@ -41,6 +42,9 @@ export class FakeConnection implements ManagedConnection {
   readonly sent: string[] = []
   /** What went to a chat of somebody else (RF-85). */
   readonly sentToChats: { to: string; text: string }[] = []
+  /** The read receipts that went out (RF-86). */
+  readonly markedRead: ReadReceiptKey[][] = []
+  markFails = false
   readonly calls: string[] = []
   hooks: ConnectionHooks | null = null
   /** What happens when `start()` is called (the test decides: show a QR, connect...). */
@@ -100,6 +104,17 @@ export class FakeConnection implements ManagedConnection {
       sendTextToChat: async (to, text) => {
         if (this.sendFails) throw new Error('send failed')
         this.sentToChats.push({ to, text })
+      },
+    }
+  }
+
+  readMarker(): Pick<WhatsAppSocket, 'user' | 'markReadInChat'> | null {
+    if (this.status.state !== 'connected') return null
+    return {
+      user: this.user,
+      markReadInChat: async (messages) => {
+        if (this.markFails) throw new Error('receipt failed')
+        this.markedRead.push([...messages])
       },
     }
   }

@@ -60,6 +60,9 @@ export const webEs: WebTexts = {
     sendingOff: 'Mandar mensajes desde el conector está apagado en esta instalación.',
     ambiguousChat: 'Ese nombre no alcanza para saber con seguridad qué chat es.',
     tooManyMessages: 'Se mandaron demasiados mensajes en los últimos minutos. Esperá antes de mandar otro.',
+    markReadOff: 'Marcar como leído desde el conector está apagado.',
+    tooManyMarks: 'Se marcaron demasiados chats en los últimos minutos. Esperá antes de marcar otro.',
+    markUnconfirmed: 'WhatsApp no confirmó la marca: el chat puede seguir sin leer. Se puede volver a intentar.',
     sendUnconfirmed: 'WhatsApp no confirmó el mensaje: puede haber salido. Mirá el chat antes de volver a intentar.',
     noMessages:
       'No hay mensajes para esta consulta en ese período (o en esos chats). Probá con otro período o con otra selección de mensajes.',

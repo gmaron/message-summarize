@@ -10,7 +10,7 @@ import makeWASocket, {
   type WAVersion,
 } from 'baileys'
 import { loadSecureAuthState } from './auth-state.js'
-import type { AudioReuploadRequest, SocketFactory, WhatsAppSocket } from './connection.js'
+import type { AudioReuploadRequest, ReadReceiptKey, SocketFactory, WhatsAppSocket } from './connection.js'
 import { isMessageableJid, normalizeJid, selfChatJid } from './jid.js'
 import { type AudioDescriptor, isSafeDirectPath, mediaKindOfMimetype } from './media.js'
 import { makeOfflineBatchPuller, OFFLINE_BATCH_SIZE } from './offline-batches.js'
@@ -35,8 +35,8 @@ import type {
  * - The logger is silent. Baileys logs message content, keys and session data at several levels; none of it may reach
  *   a log (RNF-04), so it all goes nowhere.
  *
- * The adapter never changes presence or sends read receipts, and `WhatsAppSocket` does not even have those. The only
- * things it can send are a text to the account's own chat, through `sendTextToSelf`, a text the owner asked to send to
+ * The adapter never changes presence, and `WhatsAppSocket` does not even have that. Read receipts go out only through
+ * `markReadInChat`, for a chat the owner asked to mark or to answer (opt-in, RF-86). The only other things it can send are a text to the account's own chat, through `sendTextToSelf`, a text the owner asked to send to
  * one chat, through `sendTextToChat` (opt-in, RF-85), and a request to the account's own phone to upload an old audio
  * again, through `requestAudioReupload`.
  */
@@ -94,6 +94,25 @@ async function sendTextToSelf(socket: BaileysSocket, text: string): Promise<void
 async function sendTextToChat(socket: BaileysSocket, jid: string, text: string): Promise<void> {
   if (!isMessageableJid(jid)) throw new Error('not a chat a message can go to')
   await socket.sendMessage(jid, { text, linkPreview: null })
+}
+
+/**
+ * The ONLY function in the adapter that sends read receipts (RF-86), approved by the owner as an exception to RNF-17, behind
+ * `connector.markRead`; `read-marker.ts` is its single caller. Baileys looks at the privacy of the account first: with read
+ * receipts turned off there, only the owner's own devices are told. It sets no presence.
+ */
+async function markReadInChat(socket: BaileysSocket, messages: readonly ReadReceiptKey[]): Promise<void> {
+  if (!messages.every((m) => isMessageableJid(m.chat) && (m.sender === null || isMessageableJid(m.sender)))) {
+    throw new Error('not a chat that can be marked as read')
+  }
+  await socket.readMessages(
+    messages.map((m) => ({
+      remoteJid: m.chat,
+      id: m.id,
+      fromMe: false,
+      ...(m.sender === null ? {} : { participant: m.sender }),
+    })),
+  )
 }
 
 /**
@@ -234,6 +253,7 @@ export const baileysSocketFactory: SocketFactory = async ({ authDir, fullHistory
     end: (error) => socket.end(error),
     sendTextToSelf: (text) => sendTextToSelf(socket, text),
     sendTextToChat: (jid, text) => sendTextToChat(socket, jid, text),
+    markReadInChat: (messages) => markReadInChat(socket, messages),
     groupMetadata: (jid) => socket.groupMetadata(jid),
     openAudio,
     requestAudioReupload: (request) => requestAudioReupload(socket, request, REUPLOAD_ANSWER_TIMEOUT_MS),

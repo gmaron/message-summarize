@@ -543,7 +543,11 @@ export function createTranslator(ports: TranslatorPorts): WhatsAppTranslator {
         ...context,
         message: buildMessage(key.id, located, author, timestamp, parsed),
         origin,
-        extras: parseExtras(msg.message, content, catalog),
+        extras: {
+          ...parseExtras(msg.message, content, catalog),
+          // As WhatsApp wrote them, before a LID becomes a number: a read receipt has to name them like this (RF-86).
+          key: { chat: key.remoteJid, sender: key.participant || null },
+        },
       }),
     )
     count('stored')

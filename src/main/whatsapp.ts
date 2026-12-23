@@ -2,11 +2,12 @@ import type { CaptureMessages } from '../application/capture-messages.js'
 import type { DownloadOutcome } from '../application/download-audios.js'
 import type { AnyChatSource } from '../infrastructure/whatsapp/chat-sender.js'
 import type { HistoryProgressReport, SocketFactory } from '../infrastructure/whatsapp/connection.js'
+import type { ReadMarkSource } from '../infrastructure/whatsapp/read-marker.js'
 import type { DaemonConnection } from './daemon/daemon.js'
 import type { Runtime } from './runtime.js'
 
 /** The connection as the commands use it: the daemon's view plus deleting the stored session. */
-export interface ManagedConnection extends DaemonConnection, AnyChatSource {
+export interface ManagedConnection extends DaemonConnection, AnyChatSource, ReadMarkSource {
   /** Stops and deletes the stored session, so the account can be linked again. */
   clearSession(): Promise<void>
 }

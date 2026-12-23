@@ -83,6 +83,8 @@ export const QUOTED_TEXT_MAX = 200
 export interface MessageExtras {
   /** The decoded content of the message as JSON text (media descriptors kept, binary noise and keys dropped). */
   readonly raw?: string | null
+  /** The chat and the author (in a group) as the platform wrote them in the message, before the adapter normalized them. */
+  readonly key?: { readonly chat: string; readonly sender: string | null }
   readonly quoted?: QuotedMessage | null
   readonly forwarded?: boolean
   readonly viewOnce?: boolean
