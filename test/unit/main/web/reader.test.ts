@@ -435,7 +435,7 @@ describe('POST .../reader/send (RF-85)', () => {
         body: { chat: { id: ANA } },
       })
     }
-    expect((await send({ chat: 'Group Test', text: 'hola' })).body).toMatchObject({
+    expect((await send({ chat: GROUP, text: 'hola' })).body).toMatchObject({
       chat: { id: GROUP, isGroup: true },
     })
     expect(sent.map((m) => m.to)).toEqual([ANA, ANA, ANA, ANA, ANA, GROUP])
@@ -480,8 +480,8 @@ describe('POST .../reader/send (RF-85)', () => {
     expect((await send({ chat: BETO, text: 'hola' })).status).toBe(200)
   })
 
-  it('a name other people chose is not enough: a push name, or a group the owner never wrote in', async () => {
-    const { w, send, sent } = await sender(SENDING, [...SAMPLE, { chat: GROUP, text: 'hi', sender: ANA }])
+  it('a name other people chose is not enough: a push name, or the name of a group, even one the owner writes in', async () => {
+    const { w, send, sent } = await sender(SENDING, [...SAMPLE, { chat: GROUP, text: 'hi', fromMe: true }])
     const runtime = w.h.runtime('alpha')
     runtime.db.prepare("UPDATE participants SET saved_name = NULL, public_name = 'Mum' WHERE id = ?").run(ANA)
     runtime.close()
