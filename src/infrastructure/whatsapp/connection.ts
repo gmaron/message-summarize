@@ -74,7 +74,8 @@ export const HISTORY_SYNC_RECENT = 3
 
 /**
  * The only things the adapter uses of a socket. Deliberately narrow: no way to touch presence or to send read
- * receipts, and the one way to send (`sendTextToSelf`) can only reach the account's own chat. A new capability is a
+ * receipts. `sendTextToSelf` can only reach the account's own chat; `sendTextToChat` is what the owner asks to send to
+ * one chat (opt-in, RF-85). A new capability is a
  * new, equally narrow method here, never the raw socket.
  */
 export interface WhatsAppSocket {
@@ -87,11 +88,16 @@ export interface WhatsAppSocket {
   /** Closes the connection. */
   end(error: Error | undefined): void
   /**
-   * The ONLY way to send. Sends a plain text message to the "message yourself" chat of the authenticated account. The
+   * What the digest and Ask send with. Sends a plain text message to the "message yourself" chat of the authenticated account. The
    * destination is computed inside from `user` (its phone-number JID, never the LID); there is no recipient
    * parameter. Rejects, sending nothing, when there is no authenticated phone-number user (RF-51).
    */
   sendTextToSelf(text: string): Promise<void>
+  /**
+   * Sends a plain text message to one person or group (RF-85). Only `chat-sender.ts` calls it, for a message the owner
+   * asked for. Rejects, sending nothing, for any other kind of id.
+   */
+  sendTextToChat(jid: string, text: string): Promise<void>
   /** Read-only query of the subject of a group. */
   groupMetadata(jid: string): Promise<{ readonly subject?: string | undefined }>
   /**
@@ -269,7 +275,8 @@ export const backoffDelay = (policy: BackoffPolicy, attempt: number): number =>
  * One account's link with WhatsApp (RF-01, RF-04, RF-05). It keeps the socket private and turns what the socket says
  * into (a) status events and (b) calls to the capture use case, through the pure translation.
  *
- * It is read only (RNF-17) except for one thing: the digest sent to the account's own chat, through `selfChat()`,
+ * It is read only (RNF-17) except for a message the owner asked to send to one chat, through `anyChat()` (opt-in, RF-85),
+ * and the digest sent to the account's own chat, through `selfChat()`,
  * which `WhatsAppSelfChatDelivery` uses. It never sends anything else, never touches presence, never sends read
  * receipts, and the socket is created with `markOnlineOnConnect: false` (see `baileys-socket.ts`).
  *
@@ -433,6 +440,18 @@ export class WhatsAppConnection {
         return socket.user
       },
       sendTextToSelf: (text) => socket.sendTextToSelf(text),
+    }
+  }
+
+  /** What `chat-sender.ts` may use of the live socket (RF-85). Null unless the connection is open. */
+  anyChat(): Pick<WhatsAppSocket, 'user' | 'sendTextToChat'> | null {
+    const socket = this.session?.socket
+    if (socket === undefined || this.current.state !== 'connected') return null
+    return {
+      get user() {
+        return socket.user
+      },
+      sendTextToChat: (jid, text) => socket.sendTextToChat(jid, text),
     }
   }
 

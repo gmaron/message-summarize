@@ -47,6 +47,15 @@ interface OpenChat extends ReadableChat {
   readonly localOnly: boolean
 }
 
+/** The longest message that can be sent to a chat, in characters. */
+const MAX_SEND_CHARS = 4_000
+/**
+ * How many messages an account can send to chats in a window (RF-85). A person answering does not reach it; an assistant
+ * that a message fooled, or that repeats itself, does. Many messages in a row is also what gets a number banned.
+ */
+export const SEND_LIMIT = 10
+export const SEND_WINDOW_MS = 600_000
+
 const hasUnread = (unread: UnreadState): boolean =>
   unread.kind === 'markedUnread' || (unread.kind === 'count' && unread.count > 0)
 
@@ -57,6 +66,7 @@ const hasUnread = (unread: UnreadState): boolean =>
  * - an excluded chat (RF-14) and the owner's own chat are never read, named or counted;
  * - a "local only" chat (RF-43) is treated the same, unless the installation sets `connector.includeLocalOnly`; then it
  *   goes out marked `localOnly`, so the assistant knows it is sensitive;
+ * - a message can be sent only to one of those same chats, and only with `connector.sendMessages` (RF-85);
  * - everything reads through `openChats`, so there is one place to get this right;
  * - the privacy lists are read from the files on every request: a mark applies to the next one.
  *
@@ -70,6 +80,8 @@ export function readerRoutes(source: ReaderRoutesSource): Route[] {
    * local provider. By account and when it was created, so one made again under the same id starts with none.
    */
   const started = new Map<string, Map<number, boolean>>()
+  /** When the latest messages to chats were tried, by account. Only in memory: a restart starts it again. */
+  const sends = new Map<string, number[]>()
   const accountKey = (id: string): string =>
     `${id} ${source.installation.accounts().find((row) => row.id === id)?.createdAt ?? ''}`
 
@@ -355,6 +367,37 @@ export function readerRoutes(source: ReaderRoutesSource): Route[] {
       },
     },
     {
+      // RF-85: one text, now, to one chat that is open to the connector. Never a number the account has no chat with.
+      method: 'POST',
+      path: '/api/accounts/:id/reader/send',
+      handler: async ({ params, body }) => {
+        const id = knownAccount(source, params)
+        const config = await configOf(id)
+        if (!config.connector.sendMessages) throw new HttpError(403, 'sendingOff')
+        const { chat: wanted, text } = (body ?? {}) as { chat?: unknown; text?: unknown }
+        if (typeof wanted !== 'string' || wanted.trim() === '') throw new HttpError(400, 'invalidRequest')
+        if (typeof text !== 'string' || text.trim() === '' || text.length > MAX_SEND_CHARS) {
+          throw new HttpError(400, 'invalidRequest')
+        }
+        const found = await withDatabase(id, (db) => namedChats(openChats(db, id, config), wanted))
+        const chat = found?.[0]
+        if (found === null || chat === undefined) throw new HttpError(404, 'notFound')
+        if (found.length > 1) throw new HttpError(409, 'ambiguousChat')
+
+        const now = Date.now()
+        const recent = (sends.get(accountKey(id)) ?? []).filter((at) => now - at < SEND_WINDOW_MS)
+        if (recent.length >= SEND_LIMIT) throw new HttpError(429, 'tooManyMessages')
+        // Counted before it is sent, so requests at the same time count too.
+        sends.set(accountKey(id), [...recent, now])
+        const sent = await host.sendToChat(id, chat.id, text)
+        if (!sent.ok) {
+          if (sent.error === 'unconfirmed') throw new HttpError(502, 'sendUnconfirmed')
+          throw new HttpError(409, 'notRunning')
+        }
+        return { body: { chat: chatView(chat) } }
+      },
+    },
+    {
       method: 'GET',
       path: '/api/accounts/:id/reader/asks/:askId',
       handler: async ({ params }) => {
@@ -375,6 +418,21 @@ export function readerRoutes(source: ReaderRoutesSource): Route[] {
       },
     },
   ]
+}
+
+/**
+ * The chats a message may be meant for: the one with that id or, without case or accents, those whose WHOLE name or number
+ * is that. Never a part of a name: "Ana" must not reach "Mariana".
+ */
+function namedChats(open: readonly OpenChat[], wanted: string): readonly OpenChat[] {
+  const byId = open.filter((chat) => chat.id === wanted.trim())
+  if (byId.length > 0) return byId
+  const same = (text: string) => foldText(text).replace(/\s+/g, ' ').trim()
+  const name = same(wanted)
+  const number = /^\+?[\d\s().-]+$/.test(wanted) ? `+${wanted.replace(/\D/g, '')}` : null
+  return open.filter(
+    (chat) => [chat.resolved, chat.label].some((text) => same(text) === name) || chat.conversation.address === number,
+  )
 }
 
 /**

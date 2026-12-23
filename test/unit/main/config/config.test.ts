@@ -81,7 +81,7 @@ describe('parseConfig defaults', () => {
       },
       imageReading: { enabled: false, historyDays: 7, timeoutMs: 180_000 },
       web: { enabled: true, host: '127.0.0.1', port: 8787, allowedHosts: [] },
-      connector: { includeLocalOnly: false },
+      connector: { includeLocalOnly: false, sendMessages: false },
       logs: { maxBytes: 52_428_800 },
     })
   })
@@ -509,11 +509,16 @@ describe('the web section (RNF-03)', () => {
 describe('the connector section (RF-84)', () => {
   it('leaves the local only chats out unless the installation says otherwise', () => {
     const on = parse({ connector: { includeLocalOnly: true } })
-    expect(on.ok && on.value.connector).toEqual({ includeLocalOnly: true })
+    expect(on.ok && on.value.connector).toEqual({ includeLocalOnly: true, sendMessages: false })
     const none = parse({ connector: {} })
-    expect(none.ok && none.value.connector).toEqual({ includeLocalOnly: false })
+    expect(none.ok && none.value.connector).toEqual({ includeLocalOnly: false, sendMessages: false })
     expect(issuesOf({ connector: { includeLocalOnly: 'yes' } })).toEqual([
       { option: 'connector.includeLocalOnly', code: 'notBoolean' },
+    ])
+    const send = parse({ connector: { sendMessages: true } })
+    expect(send.ok && send.value.connector).toEqual({ includeLocalOnly: false, sendMessages: true })
+    expect(issuesOf({ connector: { sendMessages: 1 } })).toEqual([
+      { option: 'connector.sendMessages', code: 'notBoolean' },
     ])
     expect(issuesOf({ connector: { other: 1 } })).toEqual([{ option: 'connector.other', code: 'unknownOption' }])
   })

@@ -405,3 +405,94 @@ describe('the requests of the connector (RF-43, RF-76, RF-84)', () => {
     expect((await get(w, 'asks/2')).status).toBe(404)
   })
 })
+
+describe('POST .../reader/send (RF-85)', () => {
+  const SENDING = { ...PRIVATE, connector: { sendMessages: true } }
+
+  async function sender(config: Record<string, unknown> = SENDING, lines: readonly Line[] = SAMPLE) {
+    const w = await ready(lines, { config })
+    await w.host.start()
+    await until(() => w.host.daemonOf('alpha') !== undefined, 'the unit')
+    w.h.connection.emit({ state: 'connected' })
+    const send = (body: unknown, token?: null) => w.api('POST', '/api/accounts/alpha/reader/send', body, token)
+    return { w, send, sent: w.h.connection.sentToChats }
+  }
+
+  it('is off by default and behind the token, and an account cannot turn it on', async () => {
+    const { w, send, sent } = await sender(PRIVATE)
+    expect(await send({ chat: ANA, text: 'hola' })).toEqual({ status: 403, body: { error: 'sendingOff' } })
+    expect((await send({ chat: ANA, text: 'hola' }, null)).status).toBe(401)
+    writeFileSync(w.h.accountOf('alpha').configFile, JSON.stringify({ connector: { sendMessages: true } }))
+    expect((await send({ chat: ANA, text: 'hola' })).status).toBe(422)
+    expect(sent).toEqual([])
+  })
+
+  it('sends the text to a contact or a group named by id, whole name or number', async () => {
+    const { send, sent } = await sender(SENDING, [...SAMPLE, { chat: GROUP, text: 'hi', sender: ANA }])
+    for (const chat of [ANA, 'ana TEST', '+9911963367943', '+99 1196 3367943', 'Ana Test - ( +9911963367943 )']) {
+      expect(await send({ chat, text: 'hola\n¿todo bien?' })).toMatchObject({
+        status: 200,
+        body: { chat: { id: ANA } },
+      })
+    }
+    expect((await send({ chat: 'Group Test', text: 'hola' })).body).toMatchObject({
+      chat: { id: GROUP, isGroup: true },
+    })
+    expect(sent.map((m) => m.to)).toEqual([ANA, ANA, ANA, ANA, ANA, GROUP])
+    expect(sent[0]?.text).toBe('hola\n¿todo bien?')
+  })
+
+  it('sends nothing to a closed chat, a part of a name, a number with no chat, or without a text', async () => {
+    const { send, sent } = await sender()
+    for (const chat of [
+      CLINIC,
+      'Clinic Test',
+      HIDDEN,
+      'Hidden Test',
+      ME,
+      'Myself',
+      'Ana',
+      'test',
+      '+9900000000',
+      '1@lid',
+    ]) {
+      expect(await send({ chat, text: 'hola' })).toEqual({ status: 404, body: { error: 'notFound' } })
+    }
+    for (const body of [
+      undefined,
+      { chat: ANA },
+      { chat: ANA, text: ' ' },
+      { chat: '', text: 'x' },
+      { chat: ANA, text: 'x'.repeat(4_001) },
+    ]) {
+      expect((await send(body)).status).toBe(400)
+    }
+    expect(sent).toEqual([])
+  })
+
+  it('does not choose between two chats of the same name', async () => {
+    const { w, send, sent } = await sender(SENDING, [...SAMPLE, { chat: BETO, text: 'hi' }])
+    const runtime = w.h.runtime('alpha')
+    runtime.db.prepare("UPDATE participants SET saved_name = 'Ana Test' WHERE id = ?").run(BETO)
+    runtime.close()
+    expect(await send({ chat: 'Ana Test', text: 'hola' })).toEqual({ status: 409, body: { error: 'ambiguousChat' } })
+    expect(sent).toEqual([])
+    expect((await send({ chat: BETO, text: 'hola' })).status).toBe(200)
+  })
+
+  it('stops after 10 messages in 10 minutes', async () => {
+    const { send, sent } = await sender()
+    for (let n = 0; n < 10; n++) expect((await send({ chat: ANA, text: `${n}` })).status).toBe(200)
+    expect(await send({ chat: ANA, text: 'one more' })).toEqual({ status: 429, body: { error: 'tooManyMessages' } })
+    expect(sent).toHaveLength(10)
+  })
+
+  it('says when it is not connected and when it cannot know whether it was sent', async () => {
+    const { w, send, sent } = await sender()
+    w.h.connection.sendFails = true
+    expect(await send({ chat: ANA, text: 'hola' })).toEqual({ status: 502, body: { error: 'sendUnconfirmed' } })
+    w.h.connection.emit({ state: 'connecting' })
+    expect(await send({ chat: ANA, text: 'hola' })).toEqual({ status: 409, body: { error: 'notRunning' } })
+    expect(sent).toEqual([])
+  })
+})

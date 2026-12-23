@@ -71,6 +71,7 @@ const ALLOWED_SOCKET_MEMBERS = new Set([
   'groupMetadata',
   'signalRepository',
   'sendTextToSelf',
+  'sendTextToChat',
   'openAudio',
 ])
 
@@ -149,6 +150,10 @@ export function fakeSocket(): FakeSocket {
     sendTextToSelf: async (text: string) => {
       const to = selfChatJid(state.user)
       if (to === null) throw new Error('no authenticated phone-number user')
+      if (state.sendFails) throw new Error('send failed')
+      state.sent.push({ to, text })
+    },
+    sendTextToChat: async (to: string, text: string) => {
       if (state.sendFails) throw new Error('send failed')
       state.sent.push({ to, text })
     },

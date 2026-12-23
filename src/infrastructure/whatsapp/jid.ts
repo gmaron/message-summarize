@@ -46,6 +46,13 @@ export function selfChatJid(user: { readonly id?: string | null | undefined } | 
   return /^\d+@s\.whatsapp\.net$/.test(normalized) ? normalized : null
 }
 
+/**
+ * Whether a message to a chat may go to this id (RF-85): one person (phone number or LID) or a group, normalized. Never a
+ * broadcast list, a status, a newsletter or an id with a device.
+ */
+export const isMessageableJid = (jid: string): boolean =>
+  /^\d+@(s\.whatsapp\.net|lid)$/.test(jid) || /^\d+(-\d+)?@g\.us$/.test(jid)
+
 /** What the digest shows for an individual chat with no name: "+9963667784458", or the raw id when it is no number. */
 export function addressOf(jid: string): string {
   const decoded = decode(jid)

@@ -47,8 +47,8 @@ const code = (source: string): string =>
     .replace(/\s\/\/.*$/gm, '')
 
 /**
- * The exact allow-list (RF-51): `sendMessage` may appear in ONE place, the body of the function `sendTextToSelf` in
- * baileys-socket.ts. Returns the code with that body cut out, and the body itself.
+ * The exact allow-list (RF-51, RF-85): `sendMessage` may appear in TWO places of baileys-socket.ts, the bodies of the
+ * functions `sendTextToSelf` (the own chat) and `sendTextToChat` (a chat the owner asked to write to, opt-in).
  */
 const SEND_FILE = 'baileys-socket.ts'
 const SEND_FUNCTION = /async function sendTextToSelf\([^)]*\)[^{]*\{\n([\s\S]*?)\n\}\n/
@@ -67,9 +67,14 @@ const REUPLOAD_FUNCTION = /async function requestAudioReupload\([\s\S]*?\n\): Pr
  */
 const OFFLINE_BATCH_FUNCTION = /async function requestOfflineBatch\([^)]*\)[^{]*\{\n([\s\S]*?)\n\}\n/
 
+const CHAT_SEND_FUNCTION = /async function sendTextToChat\([^)]*\)[^{]*\{\n([\s\S]*?)\n\}\n/
+
 function splitAllowedSender(source: string): { rest: string; body: string | null } {
   const match = SEND_FUNCTION.exec(code(source))
-  const rest = code(source).replace(REUPLOAD_FUNCTION, '').replace(OFFLINE_BATCH_FUNCTION, '')
+  const rest = code(source)
+    .replace(REUPLOAD_FUNCTION, '')
+    .replace(OFFLINE_BATCH_FUNCTION, '')
+    .replace(CHAT_SEND_FUNCTION, '')
   if (match === null) return { rest, body: null }
   return { rest: rest.replace(SEND_FUNCTION, ''), body: match[1] ?? '' }
 }
@@ -95,7 +100,7 @@ describe('the adapter is read only (RNF-17)', () => {
   })
 
   for (const file of files) {
-    it(`${file} never names a method that sends, sets presence or sends receipts (outside the one allowed sender)`, () => {
+    it(`${file} never names a method that sends, sets presence or sends receipts (outside the allowed senders)`, () => {
       const { rest } = splitAllowedSender(readFileSync(join(dir, file), 'utf-8'))
       const found = SENDERS.filter((name) => new RegExp(`\\b${name}\\b`).test(rest))
       expect(found).toEqual([])
@@ -111,15 +116,25 @@ describe('the adapter is read only (RNF-17)', () => {
     })
   }
 
-  it('sendMessage appears exactly once in the adapter: inside sendTextToSelf, in baileys-socket.ts', () => {
+  it('sendMessage appears exactly twice in the adapter: inside sendTextToSelf and sendTextToChat, in baileys-socket.ts', () => {
     const occurrences = files.flatMap((file) => {
       const count = (code(readFileSync(join(dir, file), 'utf-8')).match(/\bsendMessage\b/g) ?? []).length
       return count === 0 ? [] : [`${file}:${count}`]
     })
-    expect(occurrences).toEqual([`${SEND_FILE}:1`])
+    expect(occurrences).toEqual([`${SEND_FILE}:2`])
     const { body } = splitAllowedSender(readFileSync(join(dir, SEND_FILE), 'utf-8'))
     expect(body).not.toBeNull()
     expect((body ?? '').match(/\bsendMessage\b/g)).toHaveLength(1)
+  })
+
+  it('the sender to a chat checks the id, sends plain text and nothing else, and has one caller (RF-85)', () => {
+    const body = CHAT_SEND_FUNCTION.exec(code(readFileSync(join(dir, SEND_FILE), 'utf-8')))?.[1] ?? ''
+    expect(body).toMatch(/^\s*if \(!isMessageableJid\(jid\)\) throw/)
+    expect(body.match(/\bsendMessage\b/g)).toHaveLength(1)
+    expect(body).toMatch(/socket\.sendMessage\(jid, \{ text, linkPreview: null \}\)/)
+    expect(body).not.toMatch(/\b(sendPresenceUpdate|readMessages|relayMessage|sendReceipt|sendNode)\b/)
+    const naming = files.filter((file) => /\bsendTextToChat\b/.test(code(readFileSync(join(dir, file), 'utf-8'))))
+    expect(naming.sort()).toEqual(['baileys-socket.ts', 'chat-sender.ts', 'connection.ts'])
   })
 
   it('the sender sends to the jid it computes from the authenticated user, as plain text, and nothing else', () => {

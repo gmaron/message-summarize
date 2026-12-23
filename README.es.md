@@ -35,7 +35,7 @@ Lee los mensajes que llegan a tu cuenta de mensajería, los resume con el modelo
 Leé esto antes de usar message-summarize con tu cuenta.
 
 - **WhatsApp puede bloquear tu número.** message-summarize se conecta a través de [Baileys](https://github.com/WhiskeySockets/Baileys), un cliente **no oficial**. WhatsApp no permite clientes no oficiales y puede bloquear el número que los usa, de forma temporal o permanente. El proyecto intenta reducir ese riesgo (solo lectura, sin mensajes a terceros, sin marcarse en línea), pero no lo puede eliminar.
-- **El programa es de solo lectura.** Lee los mensajes que llegan, nunca responde, nunca te marca en línea y nunca manda nada a terceros. El único mensaje que envía es el resumen, a tu propio chat ("Mensaje a mí mismo").
+- **El programa es de solo lectura.** Lee los mensajes que llegan, nunca responde, nunca te marca en línea y nunca manda nada a terceros. El único mensaje que envía es el resumen, a tu propio chat ("Mensaje a mí mismo"). Una excepción, apagada por defecto: el [conector HTTP](mcp/README.md) puede mandar un mensaje que le pidas, si lo activás.
 - **Modificar el programa o usarlo mal aumenta la probabilidad de un bloqueo.** Cambios que manden mensajes a otras personas, manden muchos mensajes, automaticen respuestas o cambien la forma en que el cliente se conecta pueden hacer que WhatsApp bloquee tu número. Si modificás el código, el riesgo es tuyo.
 - **Tus datos se quedan en tu máquina, salvo lo que va al LLM que elijas.** Salvo que uses un modelo local (Ollama) o marques una conversación como "solo local", el texto de tus conversaciones se envía al proveedor que configures, bajo sus términos. Algunos planes gratuitos pueden usar ese contenido para mejorar sus productos, incluida la revisión humana.
 - **La responsabilidad es tuya** de cumplir los términos de WhatsApp, los de tu proveedor de LLM y la ley de privacidad que se aplique a las conversaciones de terceros (las personas que te escriben) que leés y resumís.
@@ -57,7 +57,7 @@ Este proyecto no está afiliado, respaldado ni patrocinado por WhatsApp ni por M
   | [Ollama](https://ollama.com) | Un servidor local con un modelo ya descargado. Todo queda en tu máquina. |
   | OpenAI, Anthropic o Gemini | Una clave de API. |
 
-El programa es de solo lectura: nunca te marca "en línea", nunca responde y nunca manda nada salvo el resumen, que va a tu propio chat. Leé primero el [aviso importante](#aviso-importante): esto usa un cliente no oficial y tu número puede ser bloqueado.
+El programa es de solo lectura: nunca te marca "en línea", nunca responde y nunca manda nada salvo el resumen, que va a tu propio chat (y lo que le pidas mandar al conector opcional, si lo activás). Leé primero el [aviso importante](#aviso-importante): esto usa un cliente no oficial y tu número puede ser bloqueado.
 
 ### 2. Instalar
 

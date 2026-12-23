@@ -67,6 +67,10 @@ export type WebErrorCode =
   | 'noMessages'
   | 'tooMuch'
   | 'questionTooLong'
+  | 'sendingOff'
+  | 'ambiguousChat'
+  | 'tooManyMessages'
+  | 'sendUnconfirmed'
 
 /** Why a configuration option is not valid (`issues` of a 422 `invalidConfig`): codes, never text. The same as the CLI's. */
 export type WebConfigIssueCode =

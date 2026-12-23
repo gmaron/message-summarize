@@ -39,6 +39,8 @@ export class FakeConnection implements ManagedConnection {
   user: { id: string; lid?: string } | undefined = { id: ME }
   sendFails = false
   readonly sent: string[] = []
+  /** What went to a chat of somebody else (RF-85). */
+  readonly sentToChats: { to: string; text: string }[] = []
   readonly calls: string[] = []
   hooks: ConnectionHooks | null = null
   /** What happens when `start()` is called (the test decides: show a QR, connect...). */
@@ -87,6 +89,17 @@ export class FakeConnection implements ManagedConnection {
       sendTextToSelf: async (text) => {
         if (this.sendFails) throw new Error('send failed')
         this.sent.push(text)
+      },
+    }
+  }
+
+  anyChat(): Pick<WhatsAppSocket, 'user' | 'sendTextToChat'> | null {
+    if (this.status.state !== 'connected') return null
+    return {
+      user: this.user,
+      sendTextToChat: async (to, text) => {
+        if (this.sendFails) throw new Error('send failed')
+        this.sentToChats.push({ to, text })
       },
     }
   }
