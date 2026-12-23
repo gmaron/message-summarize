@@ -190,6 +190,20 @@ export interface WebConfig {
 
 export const DEFAULT_WEB: WebConfig = { enabled: true, host: '127.0.0.1', port: 8787, allowedHosts: [] }
 
+/**
+ * What the connector for an assistant may read (RF-84). Only the installation's config.json sets it: an account cannot.
+ */
+export interface ConnectorConfig {
+  /**
+   * Opt-in, owner-approved exception to RF-43: the connector hands over the "local only" conversations too, so their text
+   * LEAVES THIS MACHINE for the assistant that asks (claude.ai, for example). The digests, Ask and the image reading keep
+   * the rule whatever this says. Default false: for the connector those conversations do not exist.
+   */
+  readonly includeLocalOnly: boolean
+}
+
+export const DEFAULT_CONNECTOR: ConnectorConfig = { includeLocalOnly: false }
+
 /** The daemon's log files (RNF-12). Only the installation's config.json sets it: an account cannot. */
 export interface LogsConfig {
   /** The most the log files may take together, in bytes (two files of half of it each, see `log-file.ts`). */
@@ -224,6 +238,7 @@ export interface AppConfig {
   readonly transcription: TranscriptionConfig
   readonly imageReading: ImageReadingConfig
   readonly web: WebConfig
+  readonly connector: ConnectorConfig
   readonly logs: LogsConfig
 }
 
@@ -289,6 +304,7 @@ const TOP_LEVEL = new Set([
   'transcription',
   'imageReading',
   'web',
+  'connector',
   'logs',
 ])
 const IMAGE_READING_KEYS = new Set(['enabled', 'historyDays', 'timeoutMs'])
@@ -321,6 +337,7 @@ const PROVIDER_KEYS = new Set([
 const GENERIC_CLI_KEYS = new Set(['command', 'timeoutMs', 'acknowledgeRisk'])
 const CLAUDE_CLI_KEYS = new Set(['command', 'model', 'timeoutMs'])
 const WEB_KEYS = new Set(['enabled', 'host', 'port', 'allowedHosts'])
+const CONNECTOR_KEYS = new Set(['includeLocalOnly'])
 const LOGS_KEYS = new Set(['maxBytes'])
 const OLLAMA_KEYS = new Set(['baseUrl', 'model', 'numCtx', 'keepAlive', 'timeoutMs'])
 const OPENAI_KEYS = new Set(['baseUrl', 'model', 'timeoutMs', 'structuredOutput'])
@@ -331,7 +348,7 @@ const RETRY_KEYS = new Set(['maxRetries', 'maxWaitMs', 'maxTotalMs'])
 const SECRET_KEY_NAMES = ['apiKey', 'api_key', 'apikey', 'key', 'token', 'secret']
 
 /** Options of the installation's config.json that an account's file cannot set. */
-const INSTALLATION_ONLY = ['web', 'logs'] as const
+const INSTALLATION_ONLY = ['web', 'connector', 'logs'] as const
 
 /** Lists an account can only add to (see `mergeConfigJson`). */
 const UNIONED_LISTS = ['localOnlyPatterns', 'excludePatterns'] as const
@@ -755,6 +772,13 @@ export function parseConfig(
     return (v as string[]).map((h) => h.trim().toLowerCase())
   })()
 
+  const connectorObj = section(input, 'connector', 'connector', CONNECTOR_KEYS)
+  const connectorLocalOnly = ((): boolean | undefined => {
+    const v = connectorObj.includeLocalOnly
+    if (v === undefined) return DEFAULT_CONNECTOR.includeLocalOnly
+    return typeof v === 'boolean' ? v : add('connector.includeLocalOnly', 'notBoolean')
+  })()
+
   const logsObj = section(input, 'logs', 'logs', LOGS_KEYS)
   const logsMaxBytes = ((): number | undefined => {
     const v = logsObj.maxBytes
@@ -783,6 +807,7 @@ export function parseConfig(
     language === undefined ||
     timezone === undefined ||
     localOnlyPatterns === undefined ||
+    connectorLocalOnly === undefined ||
     askHints === undefined ||
     askPresets === undefined ||
     promptFile === undefined ||
@@ -898,6 +923,7 @@ export function parseConfig(
     },
     imageReading: { enabled: imageEnabled, historyDays: imageHistoryDays, timeoutMs: imageTimeout },
     web: { enabled: webEnabled, host: webHost ?? DEFAULT_WEB.host, port: webPort, allowedHosts: webAllowedHosts },
+    connector: { includeLocalOnly: connectorLocalOnly },
     logs: { maxBytes: logsMaxBytes },
   })
 }

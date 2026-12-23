@@ -12,6 +12,7 @@ import {
   type AskSelection,
   type AskService,
   type StartAskInput,
+  type StartAskResult,
 } from './ask-service.js'
 import { type AccountRoutesSource, knownAccount } from './routes.js'
 import { issueViews } from './settings.js'
@@ -24,7 +25,7 @@ export interface AskRoutesSource extends AccountRoutesSource {
 const MAX_FILTERS = 20
 const MAX_FILTER_CHARS = 100
 
-function parseRequest(body: unknown): StartAskInput {
+export function parseAskRequest(body: unknown): StartAskInput {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new HttpError(400, 'invalidRequest')
   const { question, period, selection, chats, deliver } = body as {
     question?: unknown
@@ -51,6 +52,21 @@ function parseRequest(body: unknown): StartAskInput {
     filters = (chats as string[]).map((c) => c.trim().slice(0, MAX_FILTER_CHARS)).filter((c) => c !== '')
   }
   return { question, period: period as AskPeriod, selection: selection as AskSelection, chats: filters, deliver }
+}
+
+/** The answer to a request that could not start. */
+export function askRefusal(reason: Extract<StartAskResult, { ok: false }>['reason']): HttpError {
+  switch (reason) {
+    case 'busy':
+    case 'notRunning':
+      return new HttpError(409, reason)
+    case 'noProvider':
+      return new HttpError(422, 'invalidConfig')
+    case 'emptyQuestion':
+      return new HttpError(400, 'emptyQuestion')
+    default:
+      return new HttpError(503, 'unavailable')
+  }
 }
 
 /** A preset as stored: name and text without the blanks around them. Anything that is not a preset is left for the validation to say. */
@@ -90,19 +106,9 @@ export function askRoutes(source: AskRoutesSource): Route[] {
       path: '/api/accounts/:id/ask',
       handler: async ({ params, body }) => {
         const id = knownAccount(source, params)
-        const started = await asks.start(id, parseRequest(body))
+        const started = await asks.start(id, parseAskRequest(body))
         if (started.ok) return { status: 202, body: { id: started.id } }
-        switch (started.reason) {
-          case 'busy':
-          case 'notRunning':
-            throw new HttpError(409, started.reason)
-          case 'noProvider':
-            throw new HttpError(422, 'invalidConfig')
-          case 'emptyQuestion':
-            throw new HttpError(400, 'emptyQuestion')
-          default:
-            throw new HttpError(503, 'unavailable')
-        }
+        throw askRefusal(started.reason)
       },
     },
     {

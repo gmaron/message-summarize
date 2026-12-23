@@ -32,7 +32,7 @@ Arriba quedan solo los archivos que arman el programa; el resto está en una car
 | `main/installation/` | El directorio de datos: rutas (`paths.ts`), registro de cuentas (`accounts.ts`), lo que se sabe de cada una (`account-*.ts`), las marcas `blocked.json` y `state.json`, reintentar una cuenta bloqueada y el lock del daemon |
 | `main/daemon/` | `Daemon` (`daemon.ts`, una cuenta), `DaemonHost` (`host.ts`, todas las cuentas) y `run-digest.ts`, que corre un digest de una cuenta |
 | `main/link/` | Vincular una cuenta: el flujo (`flow.ts`), su lock, el QR y la captura que cuenta lo que llega mientras se sincroniza |
-| `main/web/` | El servidor (`server.ts`), una ruta por pantalla (`accounts.ts`, `conversations.ts`, `settings.ts`...), `routes.ts` con lo que comparten, y los servicios que solo usa la web: `ask-service.ts` (Ask) y `preview.ts` (vista previa) |
+| `main/web/` | El servidor (`server.ts`), una ruta por pantalla (`accounts.ts`, `conversations.ts`, `settings.ts`...), `routes.ts` con lo que comparten, y los servicios que solo usa la web: `ask-service.ts` (Ask) y `preview.ts` (vista previa). `reader.ts` son las lecturas del conector (RF-84), con el filtro de privacidad de todo lo que sale; el conector es otro proceso, fuera del daemon: `mcp/msum-mcp-http.mjs` (arranque), `door.mjs` (HTTP y OAuth) y `connector.mjs` (herramientas) |
 | `main/logging/` | El logger con lista de campos permitidos (RNF-04, RNF-12), el archivo de log y el buffer que lee la web |
 | `main/import/` | Importar la configuración y los datos de la herramienta anterior |
 | `main/system/` | Lo que depende del sistema operativo o del paquete: versión, ruta de node, abrir el navegador, sondas de comandos y señales del proceso |

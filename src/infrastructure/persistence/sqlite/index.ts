@@ -19,6 +19,14 @@ export {
   SqliteConversationPurge,
 } from './conversation-directory.js'
 export { type Database, type OpenDatabaseOptions, openDatabase } from './database.js'
+export {
+  MAX_SEARCH_CONTEXT,
+  type MessagePosition,
+  type ReadableChat,
+  type SearchHit,
+  type SequencedMessage,
+  SqliteMessageReader,
+} from './message-reader.js'
 export { currentVersion, MIGRATIONS, type Migration, migrate } from './migrations.js'
 export { SqliteOutboxRepository } from './outbox.js'
 export {

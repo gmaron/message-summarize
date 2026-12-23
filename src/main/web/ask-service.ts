@@ -64,6 +64,8 @@ export interface StartAskInput {
   readonly chats: readonly string[]
   /** Queue the answer for the owner's own chat. */
   readonly deliver: boolean
+  /** Leave the "local only" chats out even with a provider on this machine (the connector, RF-84). */
+  readonly withoutLocalOnly?: boolean
 }
 
 export type StartAskResult =
@@ -280,6 +282,7 @@ export class AskService {
         window,
         chats: input.chats,
         selection: input.selection,
+        ...(input.withoutLocalOnly === undefined ? {} : { withoutLocalOnly: input.withoutLocalOnly }),
         settings: runtime.config.digest,
         askHints: runtime.config.askHints,
         onProgress: (progress) => {

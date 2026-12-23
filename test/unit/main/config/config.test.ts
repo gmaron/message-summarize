@@ -81,6 +81,7 @@ describe('parseConfig defaults', () => {
       },
       imageReading: { enabled: false, historyDays: 7, timeoutMs: 180_000 },
       web: { enabled: true, host: '127.0.0.1', port: 8787, allowedHosts: [] },
+      connector: { includeLocalOnly: false },
       logs: { maxBytes: 52_428_800 },
     })
   })
@@ -502,6 +503,19 @@ describe('the web section (RNF-03)', () => {
       expect(describeConfigIssue(catalog, { option: 'web.port', code: 'invalidPort' })).toContain('web.port')
       expect(describeConfigIssue(catalog, { option: 'web', code: 'installationOnly' })).toContain('web')
     }
+  })
+})
+
+describe('the connector section (RF-84)', () => {
+  it('leaves the local only chats out unless the installation says otherwise', () => {
+    const on = parse({ connector: { includeLocalOnly: true } })
+    expect(on.ok && on.value.connector).toEqual({ includeLocalOnly: true })
+    const none = parse({ connector: {} })
+    expect(none.ok && none.value.connector).toEqual({ includeLocalOnly: false })
+    expect(issuesOf({ connector: { includeLocalOnly: 'yes' } })).toEqual([
+      { option: 'connector.includeLocalOnly', code: 'notBoolean' },
+    ])
+    expect(issuesOf({ connector: { other: 1 } })).toEqual([{ option: 'connector.other', code: 'unknownOption' }])
   })
 })
 

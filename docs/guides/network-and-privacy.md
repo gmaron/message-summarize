@@ -10,6 +10,7 @@ Nothing is sent anywhere except what this guide lists. There is no telemetry, an
 | The LLM provider you chose | When summarizing or answering an "Ask" request | The text of the conversations that are not "local only" and your prompt (or your request). |
 | Anthropic, through `claude-cli` | Only with `imageReading.enabled` ([guide](image-reading.md)) | **The images** of the conversations that are not "local only", to read their text. |
 | What Claude Code contacts | With `claude-cli` | Decided by the CLI itself (see below). |
+| The assistant you give the connector to ([guide](../../mcp/README.md)) | Only if you install the HTTP connector, and when the assistant asks | The literal messages, names, numbers and transcripts of the chats it reads. Never the excluded ones; the "local only" ones only with `connector.includeLocalOnly`. |
 | The provider's model list | When opening the wizard or Settings to choose a model | A `GET` with no chat text. |
 | Your Ollama server | `msum ollama pull`, `msum doctor` or the model picker | The tag, or a request for the model list; no chat text. |
 | Hugging Face | Only with `msum whisper download <name>` | The request for the model file. |

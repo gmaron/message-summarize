@@ -34,3 +34,32 @@ Optional variables: `MSUM_URL` (default `http://127.0.0.1:8787`), `MSUM_ACCOUNT`
 
 The token gives access to every chat: never commit it. The daemon runs one request at a time; a second one answers an
 error until the first ends.
+
+# HTTP connector for claude.ai
+
+`msum-mcp-http.mjs` is another server, for an assistant in the cloud. Unlike the one above it hands over the **literal
+messages** of the chats, so their text leaves this machine and stays in the conversations of the assistant. It is read only.
+
+| Tool | What it does |
+|---|---|
+| `get_overview` | The chats with activity: which wait for your answer, which are unread. Names and counts. |
+| `find_chats` | Finds chats by name, number, dates or state, and gives their ids. |
+| `read_messages` | The messages of one or more chats, with who, when, what they reply to and the transcripts, in pages. |
+| `search_messages` | Words in messages and transcripts, with the messages around each result. |
+| `ask_chats` / `get_answer` | A question to the daemon's own model over a period, and its answer, apart: claude.ai cuts a call after 240 s. |
+
+Accounts, chats and digests are resources, and there are three prompts, in the language of the installation.
+
+**What it can read.** Excluded chats and your own chat never appear. "Local only" chats do not appear either, unless the
+installation's `config.json` (not an account's) says so; then they go out marked as sensitive:
+
+```json
+"connector": { "includeLocalOnly": true }
+```
+
+**Prompt injection.** Anyone who writes to you can write instructions for the assistant. The connector marks all chat text as
+untrusted, which lowers the risk but does not remove it. Mind what other tools the same assistant has.
+
+**Setup.** It needs an HTTPS address that reaches it (Tailscale Funnel, for example) and the variables listed in the header of
+[`msum-mcp-http.mjs`](msum-mcp-http.mjs). In claude.ai add a custom connector with the address `https://<host>/mcp`, the
+`OAUTH_CLIENT_ID` and the `OAUTH_CLIENT_SECRET`. Publish only this server, never the daemon.
