@@ -1,7 +1,14 @@
-// The door of the connector (RF-84): Streamable HTTP behind a minimal OAuth 2.1 authorization server with ONE fixed client.
+// The door of the connector (RF-84): Streamable HTTP behind a minimal OAuth 2.1 authorization server with ONE fixed client
+// and, only if the owner sets an approval key, clients that register themselves (RF-87).
+// The fixed client:
 //   - /authorize accepts only that client_id, PKCE S256 and an https redirect_uri of claude.ai or claude.com.
 //   - /token demands the client_secret and checks PKCE: without the secret there is no token.
 //   - Tokens are signed with HMAC, without state: they survive a restart. Changing the signing key revokes all.
+// A client that registers itself (RFC 7591), such as Grok Bot:
+//   - Anyone can register, so registering gives nothing: /authorize shows a page and only the approval key goes on.
+//   - The callback must be one of a closed list. It has no secret: PKCE ties the code to whoever asked for it.
+//   - Its tokens are signed with another key, made from the approval key: they never open what the fixed client opens, and
+//     changing the approval key revokes them all and leaves the fixed client alone.
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -12,10 +19,48 @@ const CODE_TTL = 5 * 60
 const ACCESS_TTL = 60 * 60
 const REFRESH_TTL = 180 * 24 * 60 * 60
 const REDIRECT_HOSTS = new Set(['claude.ai', 'claude.com'])
+const CLIENT_TTL = 10 * 365 * 24 * 60 * 60
+/** The callbacks of Grok Bot, whole: the ones its client publishes and the ones it was seen to register. */
+const SELF_REGISTERED_CALLBACKS = new Set([
+  'https://www.cursor.com/agents/mcp/oauth/callback',
+  'https://www.cursor.com/bot/mcp/oauth/callback',
+  'https://grok.com/connectors-oauth-exchange-code/',
+  'http://localhost:8787/callback',
+  'http://127.0.0.1:8787/callback',
+  'cursor://anysphere.cursor-mcp/oauth/callback',
+])
+/** After this many wrong approval keys in the window (seconds), of anybody, none is looked at until it passes. */
+const MAX_WRONG_KEYS = 10
+const WRONG_KEYS_WINDOW = 60
+/** The longest path worth looking at. */
+const MAX_PATH = 200
+const PAGE = {
+  es: {
+    title: 'Permitir leer tus chats',
+    what: 'Una aplicación pide leer los chats de WhatsApp de esta instalación. No puede mandar mensajes ni marcarlos como leídos:',
+    where: 'El permiso se entrega a:',
+    warning: 'Seguí solo si acabás de iniciar vos esta conexión. Si te mandaron este enlace, cerrá la página.',
+    wrong: 'La clave no es correcta.',
+    key: 'Clave de aprobación',
+    allow: 'Permitir',
+  },
+  en: {
+    title: 'Allow reading your chats',
+    what: 'An application asks to read the WhatsApp chats of this installation. It cannot send messages or mark them as read:',
+    where: 'The permission goes to:',
+    warning:
+      'Go on only if you have just started this connection yourself. If someone sent you this link, close the page.',
+    wrong: 'The key is not correct.',
+    key: 'Approval key',
+    allow: 'Allow',
+  },
+}
 
 /**
  * @param {{ publicUrl: string, clientId: string, clientSecret: string, signingKey: string, log?: boolean,
- *   handle: (method: string, params?: unknown) => Promise<object> }} options `handle` answers a JSON-RPC request.
+ *   handle: (method: string, params?: unknown) => Promise<object>,
+ *   selfRegistered?: { approvalKey: string, handle: (method: string, params?: unknown) => Promise<object> },
+ *   }} options `handle` answers a JSON-RPC request; `selfRegistered.handle`, the ones of a client that registered itself.
  * @returns the server, not listening yet.
  */
 export function createDoor(options) {
@@ -24,7 +69,7 @@ export function createDoor(options) {
     clientId: CLIENT_ID,
     clientSecret: CLIENT_SECRET,
     signingKey: SIGNING_KEY,
-    handle,
+    selfRegistered,
   } = options
   const RESOURCE = `${PUBLIC_URL}/mcp`
 
@@ -35,16 +80,23 @@ export function createDoor(options) {
   const sameSecret = (a, b) => timingSafeEqual(sha256(String(a)), sha256(String(b)))
   const now = () => Math.floor(Date.now() / 1000)
 
-  function sign(typ, claims, ttl) {
-    const payload = b64(JSON.stringify({ typ, ...claims, exp: now() + ttl, jti: b64(randomBytes(9)) }))
-    return `${payload}.${b64(createHmac('sha256', SIGNING_KEY).update(payload).digest())}`
+  /** Who a token is for: the key that signs it and what it opens. */
+  const FIXED = { key: SIGNING_KEY, handle: options.handle }
+  const SELF = selfRegistered && {
+    key: createHmac('sha256', SIGNING_KEY).update(`self-registered:${selfRegistered.approvalKey}`).digest(),
+    handle: selfRegistered.handle,
   }
 
-  function verify(token, typ) {
+  function sign(realm, typ, claims, ttl) {
+    const payload = b64(JSON.stringify({ typ, ...claims, exp: now() + ttl, jti: b64(randomBytes(9)) }))
+    return `${payload}.${b64(createHmac('sha256', realm.key).update(payload).digest())}`
+  }
+
+  function verify(realm, token, typ, cid) {
     if (typeof token !== 'string') return null
     const [payload, mac, extra] = token.split('.')
     if (!payload || !mac || extra !== undefined) return null
-    const want = b64(createHmac('sha256', SIGNING_KEY).update(payload).digest())
+    const want = b64(createHmac('sha256', realm.key).update(payload).digest())
     if (!sameSecret(mac, want)) return null
     let claims
     try {
@@ -52,8 +104,15 @@ export function createDoor(options) {
     } catch {
       return null
     }
-    if (claims.typ !== typ || claims.cid !== CLIENT_ID || !(claims.exp > now())) return null
+    if (claims.typ !== typ || !(claims.exp > now())) return null
+    if (cid !== undefined && claims.cid !== cid) return null
     return claims
+  }
+
+  /** The client that registered itself with this id, or null. The id is its registration, signed: nothing is stored. */
+  function selfRegisteredClient(id) {
+    const registered = SELF && verify(SELF, id, 'client')
+    return registered ? { cid: registered.jti, callbacks: registered.ru } : null
   }
 
   // ---------- HTTP ----------
@@ -106,7 +165,8 @@ export function createDoor(options) {
     response_types_supported: ['code'],
     grant_types_supported: ['authorization_code', 'refresh_token'],
     code_challenge_methods_supported: ['S256'],
-    token_endpoint_auth_methods_supported: ['client_secret_post', 'client_secret_basic'],
+    token_endpoint_auth_methods_supported: ['client_secret_post', 'client_secret_basic', ...(SELF ? ['none'] : [])],
+    ...(SELF ? { registration_endpoint: `${PUBLIC_URL}/register` } : {}),
     scopes_supported: ['mcp'],
   })
 
@@ -119,11 +179,77 @@ export function createDoor(options) {
     }
   }
 
-  function authorize(res, q) {
+  /** RFC 7591. It keeps the callbacks it knows of the ones asked for, and refuses when none is left. */
+  async function register(req, res) {
+    let asked
+    try {
+      asked = JSON.parse(await readBody(req))
+    } catch {
+      return send(res, 400, { error: 'invalid_client_metadata' }, CORS)
+    }
+    const uris = Array.isArray(asked?.redirect_uris) ? asked.redirect_uris : []
+    const callbacks = [...SELF_REGISTERED_CALLBACKS].filter((uri) => uris.includes(uri))
+    if (callbacks.length === 0) return send(res, 400, { error: 'invalid_redirect_uri' }, CORS)
+    const registration = {
+      client_id: sign(SELF, 'client', { ru: callbacks }, CLIENT_TTL),
+      client_id_issued_at: now(),
+      redirect_uris: callbacks,
+      grant_types: ['authorization_code', 'refresh_token'],
+      response_types: ['code'],
+      token_endpoint_auth_method: 'none',
+      scope: 'mcp',
+    }
+    return send(res, 201, registration, CORS)
+  }
+
+  /** The page where the owner lets a client in. It shows nothing the client chose, only the callback, which is ours. */
+  function approvalPage(req, res, callback, wrong) {
+    const lang = /^\s*es\b/i.test(req.headers['accept-language'] ?? '') ? 'es' : 'en'
+    const t = PAGE[lang]
+    const page = `<!doctype html><html lang="${lang}"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>message-summarize</title>
+<style>body{font:16px/1.5 system-ui;max-width:26rem;margin:3rem auto;padding:0 1rem;color:#1a1a1a;background:#fff}
+input,button{font:inherit;width:100%;box-sizing:border-box;padding:.6rem;margin:.4rem 0}code{word-break:break-all}
+[role=alert]{color:#a40000}</style>
+<h1>${t.title}</h1>
+<p>${t.what} <code>${new URL(PUBLIC_URL).hostname}</code></p>
+<p>${t.where} <code>${callback}</code></p>
+<p><strong>${t.warning}</strong></p>
+${wrong ? `<p role="alert">${t.wrong}</p>` : ''}
+<form method="post"><label for="key">${t.key}</label>
+<input id="key" name="approval_key" type="password" autocomplete="current-password" required autofocus>
+<button>${t.allow}</button></form></html>`
+    // No form-action: Chrome would also apply it to the redirect that follows, which goes to the client.
+    send(res, wrong ? 403 : 200, page, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Content-Security-Policy':
+        "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+      'Referrer-Policy': 'no-referrer',
+      'X-Frame-Options': 'DENY',
+    })
+  }
+
+  /** When the latest wrong keys came. Past the limit no key is looked at, not even the right one. */
+  let wrongKeys = []
+  /** Whether the key of the form is the right one, or null when it was not looked at. */
+  async function approved(req) {
+    const key = new URLSearchParams(await readBody(req)).get('approval_key') ?? ''
+    wrongKeys = wrongKeys.filter((at) => now() - at < WRONG_KEYS_WINDOW)
+    if (wrongKeys.length >= MAX_WRONG_KEYS) return null
+    if (sameSecret(key.trim(), selfRegistered.approvalKey)) return true
+    wrongKeys.push(now())
+    return false
+  }
+
+  async function authorize(req, res, q) {
     const redirectUri = q.get('redirect_uri') ?? ''
     // Without a valid client_id and redirect_uri it redirects nowhere (no open redirect).
-    if (!sameSecret(q.get('client_id') ?? '', CLIENT_ID)) return send(res, 400, 'Unknown client_id')
-    if (!redirectAllowed(redirectUri)) return send(res, 400, 'redirect_uri not allowed')
+    const fixed = sameSecret(q.get('client_id') ?? '', CLIENT_ID)
+    const own = fixed ? null : selfRegisteredClient(q.get('client_id'))
+    if (!fixed && !own) return send(res, 400, 'Unknown client_id')
+    if (fixed && req.method !== 'GET') return send(res, 404, 'Not found')
+    if (fixed ? !redirectAllowed(redirectUri) : !own.callbacks.includes(redirectUri))
+      return send(res, 400, 'redirect_uri not allowed')
     const back = new URL(redirectUri)
     const fail = (error) => {
       back.searchParams.set('error', error)
@@ -135,20 +261,30 @@ export function createDoor(options) {
     const challenge = q.get('code_challenge') ?? ''
     if (q.get('code_challenge_method') !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(challenge))
       return fail('invalid_request')
-    const code = sign('code', { cid: CLIENT_ID, ch: challenge, ru: redirectUri, sc: q.get('scope') || 'mcp' }, CODE_TTL)
+    if (own) {
+      if (req.method !== 'POST') return approvalPage(req, res, redirectUri, false)
+      const right = await approved(req)
+      if (right === null)
+        return send(res, 429, 'Too many wrong keys. Try again in a minute.', { 'Retry-After': `${WRONG_KEYS_WINDOW}` })
+      if (!right) return approvalPage(req, res, redirectUri, true)
+    }
+    const claims = { cid: own ? own.cid : CLIENT_ID, ch: challenge, ru: redirectUri, sc: q.get('scope') || 'mcp' }
+    const code = sign(own ? SELF : FIXED, 'code', claims, CODE_TTL)
     back.searchParams.set('code', code)
     if (q.get('state')) back.searchParams.set('state', q.get('state'))
     back.searchParams.set('iss', PUBLIC_URL)
-    res.writeHead(302, { Location: back.toString(), 'Cache-Control': 'no-store' })
+    // 303 after the form: the browser must not send the key on to the client.
+    res.writeHead(own ? 303 : 302, { Location: back.toString(), 'Cache-Control': 'no-store' })
     res.end()
   }
 
-  function issue(scope) {
+  /** `until`: when the approval of a client that registered itself ends. Renewing does not move it: it has no secret. */
+  function issue(realm, cid, scope, until = now() + REFRESH_TTL) {
     return {
-      access_token: sign('access', { cid: CLIENT_ID, aud: RESOURCE, sc: scope }, ACCESS_TTL),
+      access_token: sign(realm, 'access', { cid, aud: RESOURCE, sc: scope }, ACCESS_TTL),
       token_type: 'Bearer',
       expires_in: ACCESS_TTL,
-      refresh_token: sign('refresh', { cid: CLIENT_ID, sc: scope }, REFRESH_TTL),
+      refresh_token: sign(realm, 'refresh', { cid, sc: scope, until }, realm === SELF ? until - now() : REFRESH_TTL),
       scope,
     }
   }
@@ -173,32 +309,38 @@ export function createDoor(options) {
         secret = decodeURIComponent(raw.slice(i + 1))
       }
     }
-    if (!sameSecret(id ?? '', CLIENT_ID) || !sameSecret(secret ?? '', CLIENT_SECRET)) {
+    // One that registered itself has no secret; the fixed one never gets anything without it.
+    const own = selfRegisteredClient(id)
+    if (!own && (!sameSecret(id ?? '', CLIENT_ID) || !sameSecret(secret ?? '', CLIENT_SECRET))) {
       return err(401, 'invalid_client', { 'WWW-Authenticate': 'Basic realm="msum-mcp"' })
     }
 
+    const realm = own ? SELF : FIXED
+    const cid = own ? own.cid : CLIENT_ID
     const grant = form.get('grant_type')
     if (grant === 'authorization_code') {
-      const code = verify(form.get('code'), 'code')
+      const code = verify(realm, form.get('code'), 'code', cid)
       if (!code || code.ru !== form.get('redirect_uri')) return err(400, 'invalid_grant')
       const verifier = form.get('code_verifier') ?? ''
       if (!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) || !sameSecret(b64(sha256(verifier)), code.ch)) {
         return err(400, 'invalid_grant')
       }
-      return send(res, 200, issue(code.sc), CORS)
+      return send(res, 200, issue(realm, cid, code.sc), CORS)
     }
     if (grant === 'refresh_token') {
-      const refresh = verify(form.get('refresh_token'), 'refresh')
+      const refresh = verify(realm, form.get('refresh_token'), 'refresh', cid)
       if (!refresh) return err(400, 'invalid_grant')
-      return send(res, 200, issue(refresh.sc), CORS)
+      return send(res, 200, issue(realm, cid, refresh.sc, refresh.until), CORS)
     }
     return err(400, 'unsupported_grant_type')
   }
 
-  function bearerOk(req) {
+  /** Whose token a request brings, or undefined. */
+  function realmOf(req) {
     const m = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? '')
-    const claims = m && verify(m[1], 'access')
-    return Boolean(claims && claims.aud === RESOURCE)
+    if (!m) return undefined
+    if (verify(FIXED, m[1], 'access', CLIENT_ID)?.aud === RESOURCE) return FIXED
+    return SELF && verify(SELF, m[1], 'access')?.aud === RESOURCE ? SELF : undefined
   }
 
   const challenge = (error) =>
@@ -207,12 +349,12 @@ export function createDoor(options) {
   // ---------- MCP ----------
 
   const rpc = (msg) => ({ jsonrpc: '2.0', ...msg })
-  const answer = async (msg) => rpc({ id: msg.id, ...(await handle(msg.method, msg.params)) })
 
   const isRequest = (m) =>
     m && typeof m === 'object' && typeof m.method === 'string' && m.id !== undefined && m.id !== null
 
-  async function mcp(req, res) {
+  async function mcp(req, res, handle) {
+    const answer = async (msg) => rpc({ id: msg.id, ...(await handle(msg.method, msg.params)) })
     if (req.method !== 'POST') return send(res, 405, 'Method not allowed', { Allow: 'POST' })
 
     let body
@@ -267,6 +409,7 @@ export function createDoor(options) {
     } catch {
       return send(res, 404, 'Not found')
     }
+    if (url.pathname.length > MAX_PATH) return send(res, 404, 'Not found')
     const path = url.pathname.replace(/\/+$/, '') || '/'
     // Diagnostics: no tokens and no query (the code and the state are never written).
     if (options.log) {
@@ -295,10 +438,13 @@ export function createDoor(options) {
       ) {
         return send(res, 200, authServer(), CORS)
       }
-      if (req.method === 'GET' && path === '/authorize') return authorize(res, url.searchParams)
+      if (path === '/authorize' && (req.method === 'GET' || req.method === 'POST'))
+        return await authorize(req, res, url.searchParams)
+      if (SELF && req.method === 'POST' && path === '/register') return await register(req, res)
       if (req.method === 'POST' && path === '/token') return await token(req, res)
       if (path === '/mcp') {
-        if (!bearerOk(req)) {
+        const realm = realmOf(req)
+        if (!realm) {
           const hasAuth = Boolean(req.headers.authorization)
           return send(
             res,
@@ -310,7 +456,7 @@ export function createDoor(options) {
             },
           )
         }
-        return await mcp(req, res)
+        return await mcp(req, res, realm.handle)
       }
       return send(res, 404, 'Not found')
     } catch (error) {

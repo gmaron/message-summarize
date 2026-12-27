@@ -4,6 +4,7 @@ export interface ConnectorOptions {
   readonly account?: string
   readonly resolveHost?: boolean
   readonly answerWaitMs?: number
+  readonly restricted?: boolean
 }
 export function createConnector(options: ConnectorOptions): {
   handle(method: string, params?: unknown): Promise<object>
