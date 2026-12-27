@@ -9,6 +9,7 @@ export interface DoorOptions {
   handle(method: string, params?: unknown): Promise<object>
   readonly selfRegistered?: {
     readonly approvalKey: string
+    readonly sends?: boolean
     handle(method: string, params?: unknown): Promise<object>
   }
 }

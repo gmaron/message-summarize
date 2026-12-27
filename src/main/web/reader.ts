@@ -84,14 +84,15 @@ const hasUnread = (unread: UnreadState): boolean =>
  * Behind the token like the rest of the web, and nothing of what it answers goes in an event or a log.
  *
  * The same reading is there twice. `restricted-reader` is for an assistant that registered itself (RF-87): whatever the
- * installation turned on in `connector`, there it is off, and the routes that send or mark do not exist. Neither do the
- * digests, whose text may name a chat that was closed after they were written. It is another
+ * installation turned on in `connector`, there it is off, except sending, and the route that marks does not exist. Neither do
+ * the digests, whose text may name a chat that was closed after they were written. It is another
  * path, and not a parameter, so a daemon that does not know it answers 404 instead of giving more than it should.
  */
 export function readerRoutes(source: ReaderRoutesSource): Route[] {
+  const sends = new Map<string, number[]>()
   return [
-    ...routesOf(source, false),
-    ...routesOf(source, true)
+    ...routesOf(source, false, sends),
+    ...routesOf(source, true, sends)
       .filter((route) => !FULL_ONLY_ROUTES.has(route.path))
       .map((route) => ({ ...route, path: route.path.replace('/reader/', '/restricted-reader/') })),
   ]
@@ -102,12 +103,15 @@ const READ_ROUTE = '/api/accounts/:id/reader/read'
 const DIGESTS_ROUTE = '/api/accounts/:id/reader/digests'
 const DIGEST_ROUTE = '/api/accounts/:id/reader/digests/:runId'
 /** The routes a restricted reader does not have. */
-const FULL_ONLY_ROUTES: ReadonlySet<string> = new Set([SEND_ROUTE, READ_ROUTE, DIGESTS_ROUTE, DIGEST_ROUTE])
+const FULL_ONLY_ROUTES: ReadonlySet<string> = new Set([READ_ROUTE, DIGESTS_ROUTE, DIGEST_ROUTE])
 /** How many questions a restricted reader can ask in the window: they use the model and the history of the owner. */
 export const RESTRICTED_ASK_LIMIT = 10
 
-/** `restricted`: the options of `connector` count as turned off. */
-function routesOf(source: ReaderRoutesSource, restricted: boolean): Route[] {
+/**
+ * `restricted`: the options of `connector` count as turned off, except `sendMessages`. `sends`: when the latest messages to
+ * chats were tried, by account, whoever asked (RF-85). Only in memory: a restart starts it again.
+ */
+function routesOf(source: ReaderRoutesSource, restricted: boolean, sends: Map<string, number[]>): Route[] {
   const { host, ctx, asks } = source
   const withDatabase = databaseAccess(source)
   /**
@@ -115,9 +119,7 @@ function routesOf(source: ReaderRoutesSource, restricted: boolean): Route[] {
    * local provider. By account and when it was created, so one made again under the same id starts with none.
    */
   const started = new Map<string, Map<number, boolean>>()
-  /** When the latest messages to chats were tried, by account. Only in memory: a restart starts it again. */
-  const sends = new Map<string, number[]>()
-  /** The same for the chats marked as read on request. */
+  /** Like `sends`, for the chats marked as read on request. */
   const marks = new Map<string, number[]>()
   /** The same for the questions of a restricted reader. */
   const questions = new Map<string, number[]>()
@@ -148,7 +150,8 @@ function routesOf(source: ReaderRoutesSource, restricted: boolean): Route[] {
   async function configOf(id: string): Promise<AppConfig> {
     const loaded = await loadEffectiveConfig(ctx.layout.configFile, accountLayoutOf(ctx.layout, id).configFile)
     if (!loaded.ok) throw new HttpError(422, 'invalidConfig')
-    const config = restricted ? { ...loaded.value, connector: DEFAULT_CONNECTOR } : loaded.value
+    const { sendMessages } = loaded.value.connector
+    const config = restricted ? { ...loaded.value, connector: { ...DEFAULT_CONNECTOR, sendMessages } } : loaded.value
     // The running unit can know marks the file does not have yet (an id of the person learned since, not written).
     const live = host.runtimeOf(id)?.config
     if (live === undefined) return config

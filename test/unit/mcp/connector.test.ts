@@ -81,6 +81,7 @@ async function connector(
   start = false,
   extra: readonly (readonly [string, string, string])[] = [],
   approvalKey?: string,
+  send = false,
 ): Promise<Connector> {
   const w = await world({ accounts: ['alpha'], linked: ['alpha'], start: false, config })
   const runtime = w.h.runtime('alpha')
@@ -120,7 +121,13 @@ async function connector(
     handle: createConnector(daemon).handle,
     ...(approvalKey === undefined
       ? {}
-      : { selfRegistered: { approvalKey, handle: createConnector({ ...daemon, restricted: true }).handle } }),
+      : {
+          selfRegistered: {
+            approvalKey,
+            sends: send,
+            handle: createConnector({ ...daemon, restricted: true, send }).handle,
+          },
+        }),
   })
   servers.push(server)
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -427,6 +434,32 @@ describe('a client that registers itself (RF-87)', () => {
     expect((await approve(page(url, `${id}x`), KEY)).status).toBe(400)
   })
 
+  it('sends when the owner allowed it, never to a closed chat, without marking, and says so in the page', async () => {
+    const c = await connector(ALL_ON, true, [], KEY, true)
+    c.w.h.connection.emit({ state: 'connected' })
+    const sent = c.w.h.connection.sentToChats
+    expect(await (await fetch(page(c.url, await registered(c.url)))).text()).toContain('SEND MESSAGES')
+    const { access_token } = await enter(c.url)
+    const rpc = async (method: string, params?: unknown) =>
+      JSON.stringify((await c.rpc(method, params, access_token)).body)
+    const send = (args: Record<string, unknown>) => rpc('tools/call', { name: 'send_message', arguments: args })
+    const listed = await rpc('tools/list')
+    expect(listed).toContain('send_message')
+    expect(listed).not.toContain('mark_read')
+    expect(await rpc('initialize')).toContain('BEFORE SENDING')
+    const nobody = await send({ chat: 'nobody', message: 'x' })
+    expect(nobody).toContain('Nothing was sent')
+    for (const chat of [CLINIC, 'Clinic Test', HIDDEN]) expect(await send({ chat, message: 'x' })).toBe(nobody)
+    const said = await send({ chat: ANA, message: 'Voy', mark_read: true })
+    expect(said).toContain('Sent from account alpha')
+    expect(said).not.toContain('marked as read')
+    expect(sent).toEqual([{ to: ANA, text: 'Voy' }])
+    // One limit for both kinds of client.
+    for (let n = 0; n < 9; n++) await c.call('send_message', { chat: ANA, message: `${n}` })
+    expect(await send({ chat: ANA, message: 'more' })).toContain('Too many messages')
+    expect(sent).toHaveLength(10)
+  })
+
   it('stops looking at keys after ten wrong ones', async () => {
     const { url } = await connector(ALL_ON, false, [], KEY)
     const at = page(url, await registered(url))
@@ -502,22 +535,54 @@ describe('a client that registers itself (RF-87)', () => {
     expect(await c.call('read_messages', { chats: [CLINIC] })).toContain('SENSITIVE')
   })
 
-  it('has no route in the daemon to send, to mark or for the digests', async () => {
-    const { w } = await connector(ALL_ON, false, [], KEY)
+  it('has no route in the daemon to mark or for the digests, and cannot send when the installation does not', async () => {
+    const { w } = await connector(CONFIG, false, [], KEY)
     const headers = { Authorization: `Bearer ${readFileSync(w.h.layout.webTokenFile, 'utf8').trim()}` }
     for (const route of ['digests', 'digests/1'])
       expect(
         (await fetch(`http://127.0.0.1:${w.port}/api/accounts/alpha/restricted-reader/${route}`, { headers })).status,
       ).toBe(404)
-    for (const route of ['send', 'read']) {
+    for (const [route, status] of [
+      ['send', 403],
+      ['read', 404],
+    ] as const) {
       const at = `http://127.0.0.1:${w.port}/api/accounts/alpha/restricted-reader/${route}`
       const reply = await fetch(at, {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({ chat: ANA, text: 'x' }),
       })
-      expect(reply.status).toBe(404)
+      expect(reply.status).toBe(status)
     }
     expect(w.h.connection.sentToChats).toEqual([])
+  })
+})
+
+describe('an approval to read (RF-87)', () => {
+  it('does not open a door that also sends', async () => {
+    const said: string[] = []
+    const doorOf = async (sends: boolean) => {
+      const server = createDoor({
+        publicUrl: PUBLIC,
+        clientId: CLIENT,
+        clientSecret: SECRET,
+        signingKey: 'k'.repeat(40),
+        handle: async () => ({ result: {} }),
+        selfRegistered: { approvalKey: 'a'.repeat(20), sends, handle: async () => ({ result: said }) },
+      })
+      servers.push(server)
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    }
+    const callback = 'https://www.cursor.com/agents/mcp/oauth/callback'
+    const [reads, sends] = [await doorOf(false), await doorOf(true)]
+    const reply = await fetch(`${reads}/register`, {
+      method: 'POST',
+      body: JSON.stringify({ redirect_uris: [callback] }),
+    })
+    const { client_id } = (await reply.json()) as { client_id: string }
+    const at = (url: string) => authorizeUrl(url, { client_id, redirect_uri: callback })
+    expect((await fetch(at(reads))).status).toBe(200)
+    expect((await fetch(at(sends))).status).toBe(400)
   })
 })

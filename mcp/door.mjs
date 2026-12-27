@@ -36,7 +36,8 @@ const WRONG_KEYS_WINDOW = 60
 const MAX_PATH = 200
 const PAGE = {
   es: {
-    title: 'Permitir leer tus chats',
+    title: 'Permitir el acceso a tus chats',
+    whatSends: 'Una aplicación pide leer los chats de WhatsApp de esta instalación y MANDAR MENSAJES en tu nombre:',
     what: 'Una aplicación pide leer los chats de WhatsApp de esta instalación. No puede mandar mensajes ni marcarlos como leídos:',
     where: 'El permiso se entrega a:',
     warning: 'Seguí solo si acabás de iniciar vos esta conexión. Si te mandaron este enlace, cerrá la página.',
@@ -45,7 +46,8 @@ const PAGE = {
     allow: 'Permitir',
   },
   en: {
-    title: 'Allow reading your chats',
+    title: 'Allow access to your chats',
+    whatSends: 'An application asks to read the WhatsApp chats of this installation and to SEND MESSAGES as you:',
     what: 'An application asks to read the WhatsApp chats of this installation. It cannot send messages or mark them as read:',
     where: 'The permission goes to:',
     warning:
@@ -59,8 +61,9 @@ const PAGE = {
 /**
  * @param {{ publicUrl: string, clientId: string, clientSecret: string, signingKey: string, log?: boolean,
  *   handle: (method: string, params?: unknown) => Promise<object>,
- *   selfRegistered?: { approvalKey: string, handle: (method: string, params?: unknown) => Promise<object> },
- *   }} options `handle` answers a JSON-RPC request; `selfRegistered.handle`, the ones of a client that registered itself.
+ *   selfRegistered?: { approvalKey: string, sends?: boolean, handle: (method: string, params?: unknown) => Promise<object> },
+ *   }} options `handle` answers a JSON-RPC request; `selfRegistered.handle`, the ones of a client that registered itself,
+ *   and `selfRegistered.sends` says that it can send messages.
  * @returns the server, not listening yet.
  */
 export function createDoor(options) {
@@ -82,8 +85,10 @@ export function createDoor(options) {
 
   /** Who a token is for: the key that signs it and what it opens. */
   const FIXED = { key: SIGNING_KEY, handle: options.handle }
+  // What it can do is part of the key: an approval to read never turns into one to send.
+  const realmName = selfRegistered?.sends ? 'self-registered+send' : 'self-registered'
   const SELF = selfRegistered && {
-    key: createHmac('sha256', SIGNING_KEY).update(`self-registered:${selfRegistered.approvalKey}`).digest(),
+    key: createHmac('sha256', SIGNING_KEY).update(`${realmName}:${selfRegistered.approvalKey}`).digest(),
     handle: selfRegistered.handle,
   }
 
@@ -212,7 +217,7 @@ export function createDoor(options) {
 input,button{font:inherit;width:100%;box-sizing:border-box;padding:.6rem;margin:.4rem 0}code{word-break:break-all}
 [role=alert]{color:#a40000}</style>
 <h1>${t.title}</h1>
-<p>${t.what} <code>${new URL(PUBLIC_URL).hostname}</code></p>
+<p>${selfRegistered.sends ? t.whatSends : t.what} <code>${new URL(PUBLIC_URL).hostname}</code></p>
 <p>${t.where} <code>${callback}</code></p>
 <p><strong>${t.warning}</strong></p>
 ${wrong ? `<p role="alert">${t.wrong}</p>` : ''}

@@ -94,7 +94,8 @@ Grok Bot registers itself instead of taking a client id and a secret. That is of
 characters or more). Then ask the bot to add a custom MCP server with the address `https://<host>/mcp`, press the button that
 connects it, and write the approval key in the page that opens, never in the chat. Go on only if you started the connection.
 
-Such a client only reads: it has no `send_message` or `mark_read`, no digests, and "local only" chats never appear, whatever `connector` says in
+Such a client only reads, unless you set `OAUTH_SELF_REGISTERED_SEND=1` and `connector.sendMessages`: then it has `send_message` too,
+and whoever approved it before has to approve it again. It has no `mark_read`, no digests, and "local only" chats never appear, whatever `connector` says in
 `config.json`. Its text goes to that service. To revoke it, change `OAUTH_APPROVAL_KEY` and restart: claude.ai stays connected.
 The permission ends 180 days after you gave it.
 It needs a daemon of the same version: an older one answers 404.

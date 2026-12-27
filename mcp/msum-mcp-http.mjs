@@ -16,6 +16,7 @@
 //   OAUTH_CLIENT_SECRET  required, 32 characters or more
 //   OAUTH_SIGNING_KEY    required, 32 characters or more
 //   OAUTH_APPROVAL_KEY   optional, 20 characters or more: lets Grok Bot register itself, read only (RF-87)
+//   OAUTH_SELF_REGISTERED_SEND=1  it can also send messages; needs connector.sendMessages in the daemon too
 //   MCP_HOST, MCP_PORT   where to listen (default 127.0.0.1:8790)
 //   MCP_LOG=1            one line per request: no tokens, no query, no chat text
 
@@ -28,6 +29,7 @@ const PUBLIC_URL = (env.PUBLIC_URL || '').replace(/\/+$/, '')
 const CLIENT_ID = env.OAUTH_CLIENT_ID || ''
 const CLIENT_SECRET = env.OAUTH_CLIENT_SECRET || ''
 const SIGNING_KEY = env.OAUTH_SIGNING_KEY || ''
+const SELF_SEND = env.OAUTH_SELF_REGISTERED_SEND === '1'
 const APPROVAL_KEY = (env.OAUTH_APPROVAL_KEY || '').trim()
 const TOKEN = env.MSUM_TOKEN || (env.MSUM_TOKEN_FILE ? readFileSync(env.MSUM_TOKEN_FILE, 'utf8').trim() : '')
 const missing = [
@@ -57,7 +59,11 @@ const server = createDoor({
   log: env.MCP_LOG === '1',
   handle: createConnector(daemon).handle,
   ...(APPROVAL_KEY && {
-    selfRegistered: { approvalKey: APPROVAL_KEY, handle: createConnector({ ...daemon, restricted: true }).handle },
+    selfRegistered: {
+      approvalKey: APPROVAL_KEY,
+      sends: SELF_SEND,
+      handle: createConnector({ ...daemon, restricted: true, send: SELF_SEND }).handle,
+    },
   }),
 })
 const HOST = env.MCP_HOST || '127.0.0.1'

@@ -33,10 +33,20 @@ const INSTRUCTIONS = [
 ].join('\n\n')
 
 /** For a restricted connector: the same, without what it cannot do. */
-const RESTRICTED_INSTRUCTIONS = [
-  "Reads the owner's WhatsApp chats through their own message-summarize daemon. It is read only: it cannot send, mark as read or delete anything. Some private chats are not available here; do not guess about them.",
-  ...INSTRUCTIONS.split('\n\n').filter((part) => !/^(Reads|SENDING|MARKING|Chats marked)/.test(part)),
-].join('\n\n')
+function restrictedInstructions(send) {
+  const can = send
+    ? 'and sends a message to a chat when the owner asks. It cannot mark as read or delete anything.'
+    : 'It is read only: it cannot send, mark as read or delete anything.'
+  return [
+    `Reads the owner's WhatsApp chats through their own message-summarize daemon${send ? ' ' : '. '}${can} Some private chats are not available here; do not guess about them.`,
+    ...INSTRUCTIONS.split('\n\n').filter(
+      (part) => !/^(Reads|MARKING|Chats marked)/.test(part) && (send || !part.startsWith('SENDING')),
+    ),
+    ...(send
+      ? ['BEFORE SENDING: always show the owner the exact text and the name of the chat, and wait for a clear yes.']
+      : []),
+  ].join('\n\n')
+}
 
 // ---------- the daemon ----------
 
@@ -68,10 +78,11 @@ const REASONS = {
 
 /**
  * @param {{ url: string, token: string, account?: string, resolveHost?: boolean, answerWaitMs?: number,
- *   restricted?: boolean }} options
+ *   restricted?: boolean, send?: boolean }} options
  *   `account`: the one used when a tool names none (default: the connected one). `resolveHost`: call the daemon by IP (it
- *   only accepts loopback names or an IP as Host). `answerWaitMs`: how long `get_answer` waits. `restricted`: read only and
- *   without "local only" chats, whatever the installation turned on (RF-87); the daemon applies it, in routes of their own.
+ *   only accepts loopback names or an IP as Host). `answerWaitMs`: how long `get_answer` waits. `restricted`: without
+ *   marking, digests or "local only" chats, whatever the installation turned on (RF-87); the daemon applies it, in routes of
+ *   their own. With it, `send` offers send_message, which also needs `connector.sendMessages` in the daemon.
  */
 export function createConnector(options) {
   const base = options.url.replace(/\/+$/, '')
@@ -319,11 +330,15 @@ export function createConnector(options) {
           'The id given by find_chats, the number, or the whole name of a saved contact. A group needs its id. "me" is the own chat of the owner.',
         ),
         message: { ...text('The text, exactly as it will be sent.'), minLength: 1, maxLength: MAX_SEND_CHARS },
-        mark_read: {
-          type: 'boolean',
-          description:
-            'Also mark the chat as read, as answering on the phone does. Default true; it does nothing when the owner has not turned marking on.',
-        },
+        ...(options.restricted
+          ? {}
+          : {
+              mark_read: {
+                type: 'boolean',
+                description:
+                  'Also mark the chat as read, as answering on the phone does. Default true; it does nothing when the owner has not turned marking on.',
+              },
+            }),
         ...ACCOUNT,
       },
       ['chat', 'message'],
@@ -343,7 +358,9 @@ export function createConnector(options) {
       MARKS,
     ),
   ]
-  const TOOLS = options.restricted ? ALL_TOOLS.filter((t) => t.annotations.readOnlyHint) : ALL_TOOLS
+  const TOOLS = options.restricted
+    ? ALL_TOOLS.filter((t) => t.annotations.readOnlyHint || (options.send && t.name === 'send_message'))
+    : ALL_TOOLS
 
   function rangeQuery(args) {
     const q = new URLSearchParams()
@@ -521,7 +538,7 @@ export function createConnector(options) {
     const account = await accountOf(args.account)
     let marked
     try {
-      marked = await api('POST', `/api/accounts/${enc(account.id)}/reader/read`, { chat })
+      marked = await api('POST', `/api/accounts/${enc(account.id)}/${routes}/read`, { chat })
     } catch (error) {
       if (error.lost) throw new Error(`${REASONS.markUnconfirmed} (The daemon did not answer.)`)
       throw await unsureChat(account, chat, error, 'Nothing was marked.')
@@ -538,7 +555,7 @@ export function createConnector(options) {
     const account = await accountOf(args.account)
     let sent
     try {
-      sent = await api('POST', `/api/accounts/${enc(account.id)}/reader/send`, {
+      sent = await api('POST', `/api/accounts/${enc(account.id)}/${routes}/send`, {
         chat,
         text: message,
         markRead: args.mark_read !== false,
@@ -691,7 +708,7 @@ export function createConnector(options) {
               protocolVersion: params.protocolVersion ?? '2025-06-18',
               capabilities: { tools: {}, resources: {}, prompts: {} },
               serverInfo: { name: 'message-summarize', version: '0.2.0' },
-              instructions: options.restricted ? RESTRICTED_INSTRUCTIONS : INSTRUCTIONS,
+              instructions: options.restricted ? restrictedInstructions(options.send) : INSTRUCTIONS,
             },
           }
         case 'ping':
