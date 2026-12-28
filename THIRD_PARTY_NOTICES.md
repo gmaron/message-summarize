@@ -40,7 +40,7 @@ These dependencies are outside the license allowlist and are reported on purpose
 | ansi-styles | 4.3.0 | MIT | https://github.com/chalk/ansi-styles |
 | async-mutex | 0.5.0 | MIT | https://github.com/DirtyHairy/async-mutex |
 | atomic-sleep | 1.0.0 | MIT | https://github.com/davidmarkclements/atomic-sleep |
-| baileys | 7.0.0-rc14 | MIT | https://github.com/WhiskeySockets/Baileys |
+| baileys | 7.0.0 | MIT | https://github.com/WhiskeySockets/Baileys |
 | cacheable | 2.5.0 | MIT | https://github.com/jaredwray/cacheable |
 | camelcase | 5.3.1 | MIT | https://github.com/sindresorhus/camelcase |
 | cliui | 6.0.0 | ISC | http://github.com/yargs/cliui |
