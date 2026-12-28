@@ -242,6 +242,60 @@ describe('GET .../reader/messages (RF-84)', () => {
     }
   })
 
+  it('gives only what is unread, from the first unread message of each chat on (RF-31)', async () => {
+    const w = await ready([
+      { chat: ANA, text: 'read' },
+      { chat: ANA, text: 'unread 1' },
+      { chat: BETO, text: 'nothing unread here' },
+      { chat: GROUP, text: 'before the mark', sender: BETO },
+      { chat: GROUP, text: 'marked by hand', sender: BETO },
+      { chat: ANA, text: 'unread 2' },
+      { chat: CLINIC, text: 'private' },
+      { chat: HIDDEN, text: 'excluded' },
+    ])
+    const runtime = w.h.runtime('alpha')
+    const mark = runtime.db.prepare('UPDATE conversations SET unread_kind = ?, unread_count = ? WHERE id = ?')
+    for (const id of [ANA, CLINIC, HIDDEN]) mark.run('count', 2, id)
+    mark.run('count', 0, BETO)
+    mark.run('markedUnread', null, GROUP)
+    runtime.close()
+
+    const unread = ['unread 1', 'marked by hand', 'unread 2']
+    expect(texts((await get(w, 'messages?state=unread')).body)).toEqual(unread)
+    expect(texts((await get(w, `messages?state=unread&${chat(ANA)}`)).body)).toEqual(['unread 1', 'unread 2'])
+    expect(texts((await get(w, `messages?state=unread&${chat(BETO)}`)).body)).toEqual([])
+    expect((await get(w, `messages?state=unread&${chat(CLINIC)}`)).status).toBe(404)
+
+    for (const order of ['oldest', 'newest']) {
+      const found: string[] = []
+      let cursor: string | null = ''
+      while (cursor !== null) {
+        const { body } = await get(w, `messages?state=unread&order=${order}&limit=1&cursor=${cursor}`)
+        found.push(...texts(body))
+        cursor = body.nextCursor as string | null
+      }
+      expect(found).toEqual(order === 'oldest' ? unread : unread.toReversed())
+    }
+  })
+
+  it('leaves out of the unread ones a message already read, and joins with the last hours', async () => {
+    const now = Date.now()
+    const w = await ready([
+      { chat: ANA, text: 'read on the phone', at: now - 6 * HOUR },
+      { chat: ANA, text: 'unread, old', at: now - 5 * HOUR },
+      { chat: ANA, text: 'unread, new', at: now - HOUR },
+      { chat: BETO, text: 'read, new', at: now - HOUR + 1 },
+    ])
+    const runtime = w.h.runtime('alpha')
+    runtime.db.prepare("UPDATE conversations SET unread_kind = 'count', unread_count = 3 WHERE id = ?").run(ANA)
+    runtime.db.prepare("UPDATE messages SET read = 1 WHERE text = 'read on the phone'").run()
+    runtime.close()
+    expect(texts((await get(w, 'messages?state=unread')).body)).toEqual(['unread, old', 'unread, new'])
+    expect(texts((await get(w, 'messages?state=unread&hours=3')).body)).toEqual(['unread, new'])
+    expect(texts((await get(w, 'messages?hours=3')).body)).toEqual(['unread, new', 'read, new'])
+    expect(names((await get(w, 'chats?hours=3')).body)).toHaveLength(2)
+  })
+
   it('ends a page before the most characters, but always gives one message', async () => {
     const long = 'x'.repeat(900)
     const w = await ready([
@@ -258,7 +312,16 @@ describe('GET .../reader/messages (RF-84)', () => {
 
   it('refuses parameters that are not valid', async () => {
     const w = await ready(SAMPLE)
-    for (const bad of ['cursor=abc', 'since=yesterday', 'until=2026-02-30', 'order=random', 'limit=-1', 'days=x']) {
+    for (const bad of [
+      'cursor=abc',
+      'since=yesterday',
+      'until=2026-02-30',
+      'order=random',
+      'limit=-1',
+      'days=x',
+      'hours=x',
+      'state=read',
+    ]) {
       expect(await get(w, `messages?${bad}`)).toEqual({ status: 400, body: { error: 'invalidRequest' } })
     }
   })

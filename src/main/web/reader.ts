@@ -18,7 +18,7 @@ import {
   SqliteMessageReader,
 } from '../../infrastructure/persistence/sqlite/index.js'
 import { HttpError, type Route } from '../../interfaces/http/router.js'
-import { type AppConfig, loadEffectiveConfig } from '../config/config.js'
+import { type AppConfig, DEFAULT_CONNECTOR, loadEffectiveConfig } from '../config/config.js'
 import { accountLayoutOf } from '../installation/paths.js'
 import { askRefusal, parseAskRequest } from './ask.js'
 import type { AskService } from './ask-service.js'
@@ -30,6 +30,7 @@ export interface ReaderRoutesSource extends AccountRoutesSource {
 }
 
 const DAY_MS = 86_400_000
+const HOUR_MS = 3_600_000
 /** The most chats a request can name. */
 const MAX_CHATS = 20
 const CHAT_STATES = ['all', 'unread', 'unanswered'] as const
@@ -82,8 +83,36 @@ const hasUnread = (unread: UnreadState): boolean =>
  * - the privacy lists are read from the files on every request: a mark applies to the next one.
  *
  * Behind the token like the rest of the web, and nothing of what it answers goes in an event or a log.
+ *
+ * The same reading is there twice. `restricted-reader` is for an assistant that registered itself (RF-87): whatever the
+ * installation turned on in `connector`, there it is off, except sending, and the route that marks does not exist. Neither do
+ * the digests, whose text may name a chat that was closed after they were written. It is another
+ * path, and not a parameter, so a daemon that does not know it answers 404 instead of giving more than it should.
  */
 export function readerRoutes(source: ReaderRoutesSource): Route[] {
+  const sends = new Map<string, number[]>()
+  return [
+    ...routesOf(source, false, sends),
+    ...routesOf(source, true, sends)
+      .filter((route) => !FULL_ONLY_ROUTES.has(route.path))
+      .map((route) => ({ ...route, path: route.path.replace('/reader/', '/restricted-reader/') })),
+  ]
+}
+
+const SEND_ROUTE = '/api/accounts/:id/reader/send'
+const READ_ROUTE = '/api/accounts/:id/reader/read'
+const DIGESTS_ROUTE = '/api/accounts/:id/reader/digests'
+const DIGEST_ROUTE = '/api/accounts/:id/reader/digests/:runId'
+/** The routes a restricted reader does not have. */
+const FULL_ONLY_ROUTES: ReadonlySet<string> = new Set([READ_ROUTE, DIGESTS_ROUTE, DIGEST_ROUTE])
+/** How many questions a restricted reader can ask in the window: they use the model and the history of the owner. */
+export const RESTRICTED_ASK_LIMIT = 10
+
+/**
+ * `restricted`: the options of `connector` count as turned off, except `sendMessages`. `sends`: when the latest messages to
+ * chats were tried, by account, whoever asked (RF-85). Only in memory: a restart starts it again.
+ */
+function routesOf(source: ReaderRoutesSource, restricted: boolean, sends: Map<string, number[]>): Route[] {
   const { host, ctx, asks } = source
   const withDatabase = databaseAccess(source)
   /**
@@ -91,10 +120,14 @@ export function readerRoutes(source: ReaderRoutesSource): Route[] {
    * local provider. By account and when it was created, so one made again under the same id starts with none.
    */
   const started = new Map<string, Map<number, boolean>>()
-  /** When the latest messages to chats were tried, by account. Only in memory: a restart starts it again. */
-  const sends = new Map<string, number[]>()
-  /** The same for the chats marked as read on request. */
+  /** Like `sends`, for the chats marked as read on request. */
   const marks = new Map<string, number[]>()
+  /** The same for the questions of a restricted reader. */
+  const questions = new Map<string, number[]>()
+  /** The privacy lists each question of a restricted reader was made with. */
+  const askedWith = new Map<string, string>()
+  const privacyOf = (config: AppConfig): string =>
+    JSON.stringify([config.digest.excludePatterns, config.localOnlyPatterns].map((list) => [...new Set(list)].sort()))
   const accountKey = (id: string): string =>
     `${id} ${source.installation.accounts().find((row) => row.id === id)?.createdAt ?? ''}`
 
@@ -118,7 +151,8 @@ export function readerRoutes(source: ReaderRoutesSource): Route[] {
   async function configOf(id: string): Promise<AppConfig> {
     const loaded = await loadEffectiveConfig(ctx.layout.configFile, accountLayoutOf(ctx.layout, id).configFile)
     if (!loaded.ok) throw new HttpError(422, 'invalidConfig')
-    const config = loaded.value
+    const { sendMessages } = loaded.value.connector
+    const config = restricted ? { ...loaded.value, connector: { ...DEFAULT_CONNECTOR, sendMessages } } : loaded.value
     // The running unit can know marks the file does not have yet (an id of the person learned since, not written).
     const live = host.runtimeOf(id)?.config
     if (live === undefined) return config
@@ -259,14 +293,26 @@ export function readerRoutes(source: ReaderRoutesSource): Route[] {
         const maxChars = intParam(query, 'maxChars', 60_000, 1_000, 120_000)
         const order = query.get('order') ?? 'oldest'
         if (order !== 'oldest' && order !== 'newest') throw new HttpError(400, 'invalidRequest')
+        const state = query.get('state') ?? 'all'
+        if (state !== 'all' && state !== 'unread') throw new HttpError(400, 'invalidRequest')
         const after = cursorParam(query)
         const config = await configOf(id)
         const range = rangeParam(query, config.timezone)
         const found = await withDatabase(id, (db) => {
           const chats = chosen(openChats(db, id, config), query.getAll('chat'))
-          const rows = new SqliteMessageReader(db).messages(
+          const reader = new SqliteMessageReader(db)
+          const starts = chats.flatMap((chat) => {
+            const start = state === 'unread' ? reader.unreadStart(chat.id, chat.unread) : null
+            return start === null ? [] : [{ chat: chat.id, ...start }]
+          })
+          const rows = reader.messages(
             { chats: chats.map((chat) => chat.id), ...range },
-            { newestFirst: order === 'newest', limit: limit + 1, ...(after === undefined ? {} : { after }) },
+            {
+              newestFirst: order === 'newest',
+              limit: limit + 1,
+              ...(after === undefined ? {} : { after }),
+              ...(state === 'unread' ? { starts } : {}),
+            },
           )
           // The page ends at `limit` messages or before `maxChars` characters, but it always has at least one message.
           let chars = 0
@@ -339,7 +385,7 @@ export function readerRoutes(source: ReaderRoutesSource): Route[] {
     },
     {
       method: 'GET',
-      path: '/api/accounts/:id/reader/digests',
+      path: DIGESTS_ROUTE,
       handler: async ({ params, query }) => {
         const id = knownAccount(source, params)
         const limit = intParam(query, 'limit', 20, 1, 100)
@@ -352,7 +398,7 @@ export function readerRoutes(source: ReaderRoutesSource): Route[] {
     },
     {
       method: 'GET',
-      path: '/api/accounts/:id/reader/digests/:runId',
+      path: DIGEST_ROUTE,
       handler: async ({ params }) => {
         const id = knownAccount(source, params)
         const raw = params.runId ?? ''
@@ -392,17 +438,19 @@ export function readerRoutes(source: ReaderRoutesSource): Route[] {
         }
         // Ask uses the configuration of the running unit: a mark just written in the file has to count.
         await host.reloadConfig(id)
+        if (restricted) countAction(questions, id, RESTRICTED_ASK_LIMIT, 'busy')
         const result = await asks.start(id, { ...input, withoutLocalOnly: !config.connector.includeLocalOnly })
         if (!result.ok) throw askRefusal(result.reason)
         const mine = started.get(accountKey(id)) ?? new Map<number, boolean>()
         started.set(accountKey(id), mine.set(result.id, config.connector.includeLocalOnly))
+        if (restricted) askedWith.set(`${accountKey(id)} ${result.id}`, privacyOf(config))
         return { status: 202, body: { id: result.id } }
       },
     },
     {
       // RF-85: one text, now, to one chat that is open to the connector. Never a number the account has no chat with.
       method: 'POST',
-      path: '/api/accounts/:id/reader/send',
+      path: SEND_ROUTE,
       handler: async ({ params, body }) => {
         const id = knownAccount(source, params)
         const config = await configOf(id)
@@ -446,7 +494,7 @@ export function readerRoutes(source: ReaderRoutesSource): Route[] {
     {
       // RF-86: one chat, named like the one a message goes to. The own chat is not there: it is never read.
       method: 'POST',
-      path: '/api/accounts/:id/reader/read',
+      path: READ_ROUTE,
       handler: async ({ params, body }) => {
         const id = knownAccount(source, params)
         const config = await configOf(id)
@@ -478,9 +526,14 @@ export function readerRoutes(source: ReaderRoutesSource): Route[] {
         const id = knownAccount(source, params)
         const askId = Number(params.askId)
         const withLocalOnly = started.get(accountKey(id))?.get(askId)
-        const { connector, timezone } = await configOf(id)
+        const config = await configOf(id)
+        const { connector, timezone } = config
         // An answer that could read "local only" chats is not given once the installation closes them.
         if (withLocalOnly === undefined || (withLocalOnly && !connector.includeLocalOnly)) {
+          throw new HttpError(404, 'notFound')
+        }
+        // The answer may name a chat that was closed since it was asked for.
+        if (restricted && askedWith.get(`${accountKey(id)} ${askId}`) !== privacyOf(config)) {
           throw new HttpError(404, 'notFound')
         }
         const ask = (await asks.list(id)).find((candidate) => candidate.id === askId)
@@ -582,7 +635,7 @@ function intParam(query: URLSearchParams, name: string, fallback: number, min: n
   return Math.min(max, Math.max(min, Number(value)))
 }
 
-/** `days` back from now, or `since` and `until` as local dates of the account (a date alone as `until` is that whole day). */
+/** `hours` or `days` back from now, or `since` and `until` as local dates of the account (a date alone as `until` is that whole day). */
 function rangeParam(query: URLSearchParams, timezone: string): { since: number; until: number; bounded: boolean } {
   const local = (name: string, edge: 'start' | 'end'): number | null => {
     const value = query.get(name)
@@ -593,7 +646,10 @@ function rangeParam(query: URLSearchParams, timezone: string): { since: number; 
   }
   const days = query.get('days')
   if (days !== null && !/^\d{1,4}$/.test(days)) throw new HttpError(400, 'invalidRequest')
-  const since = local('since', 'start') ?? (days === null ? null : Date.now() - Number(days) * DAY_MS)
+  const hours = query.get('hours')
+  if (hours !== null && !/^\d{1,4}$/.test(hours)) throw new HttpError(400, 'invalidRequest')
+  const back = hours !== null ? Number(hours) * HOUR_MS : days !== null ? Number(days) * DAY_MS : null
+  const since = local('since', 'start') ?? (back === null ? null : Date.now() - back)
   const until = local('until', 'end')
   return { since: since ?? 0, until: until ?? Number.MAX_SAFE_INTEGER, bounded: since !== null || until !== null }
 }

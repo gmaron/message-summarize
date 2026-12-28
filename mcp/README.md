@@ -87,3 +87,15 @@ untrusted, which lowers the risk but does not remove it. Mind what other tools t
 **Setup.** It needs an HTTPS address that reaches it (Tailscale Funnel, for example) and the variables listed in the header of
 [`msum-mcp-http.mjs`](msum-mcp-http.mjs). In claude.ai add a custom connector with the address `https://<host>/mcp`, the
 `OAUTH_CLIENT_ID` and the `OAUTH_CLIENT_SECRET`. Publish only this server, never the daemon.
+
+## Grok Bot and other clients that register themselves
+
+Grok Bot registers itself instead of taking a client id and a secret. That is off until you set `OAUTH_APPROVAL_KEY` (20 random
+characters or more). Then ask the bot to add a custom MCP server with the address `https://<host>/mcp`, press the button that
+connects it, and write the approval key in the page that opens, never in the chat. Go on only if you started the connection.
+
+Such a client only reads, unless you set `OAUTH_SELF_REGISTERED_SEND=1` and `connector.sendMessages`: then it has `send_message` too,
+and whoever approved it before has to approve it again. It has no `mark_read`, no digests, and "local only" chats never appear, whatever `connector` says in
+`config.json`. Its text goes to that service. To revoke it, change `OAUTH_APPROVAL_KEY` and restart: claude.ai stays connected.
+The permission ends 180 days after you gave it.
+It needs a daemon of the same version: an older one answers 404.

@@ -19,6 +19,11 @@ export interface MessagePosition {
   readonly seq: number
 }
 
+/** A chat, and the position its reading starts from. */
+export interface ChatStart extends MessagePosition {
+  readonly chat: string
+}
+
 export interface SequencedMessage {
   readonly seq: number
   readonly message: Message
@@ -120,21 +125,35 @@ export class SqliteMessageReader {
 
   /**
    * Up to `limit` messages of the range in the order they are read: from the oldest on, or from the newest back.
-   * `after` continues past the last one of the previous page, in that same order.
+   * `after` continues past the last one of the previous page, in that same order. With `starts`, only the chats it has are
+   * read, each one from its own position on.
    */
   messages(
     range: ReadRange,
-    options: { readonly newestFirst: boolean; readonly limit: number; readonly after?: MessagePosition },
+    options: {
+      readonly newestFirst: boolean
+      readonly limit: number
+      readonly after?: MessagePosition
+      readonly starts?: readonly ChatStart[]
+    },
   ): readonly SequencedMessage[] {
     const [direction, past] = options.newestFirst ? ['DESC', '<'] : ['ASC', '>']
-    const { after } = options
+    const { after, starts } = options
     const rows = this.db
       .prepare(
-        `SELECT seq, ${MESSAGE_COLUMNS} FROM messages
+        `${
+          starts === undefined
+            ? ''
+            : `WITH starts AS (SELECT value ->> 'chat' AS start_chat, value ->> 'timestamp' AS start_at,
+                 value ->> 'seq' AS start_seq FROM json_each(?))`
+        }
+         SELECT seq, ${MESSAGE_COLUMNS} FROM messages
+         ${starts === undefined ? '' : 'JOIN starts ON conversation_id = start_chat AND (timestamp, seq) >= (start_at, start_seq)'}
          WHERE ${IN_RANGE} ${after === undefined ? '' : `AND (timestamp, seq) ${past} (?, ?)`}
          ORDER BY timestamp ${direction}, seq ${direction} LIMIT ?`,
       )
       .all(
+        ...(starts === undefined ? [] : [JSON.stringify(starts)]),
         JSON.stringify(range.chats),
         range.since,
         range.until,
@@ -188,6 +207,24 @@ export class SqliteMessageReader {
       )
       .all(conversationId, limit) as unknown as MessageRow[]
     return rows.map(toMessage)
+  }
+
+  /**
+   * Where the unread part of a chat starts, by the rule of the digest (RF-31): of its latest incoming messages, as many as
+   * the unread count, the oldest one that is not read. A chat marked as unread by hand has no count: its latest incoming
+   * message. Null: nothing unread.
+   */
+  unreadStart(conversationId: string, unread: UnreadState): MessagePosition | null {
+    const marked = unread.kind === 'markedUnread'
+    const count = marked ? 1 : unread.kind === 'count' ? Math.max(0, unread.count) : 0
+    const rows = this.db
+      .prepare(
+        `SELECT timestamp, seq, read FROM messages WHERE conversation_id = ? AND from_me = 0
+         ORDER BY timestamp DESC, seq DESC LIMIT ?`,
+      )
+      .all(conversationId, count) as unknown as { timestamp: number; seq: number; read: number }[]
+    const first = rows.findLast((row) => marked || row.read === 0)
+    return first === undefined ? null : { timestamp: Number(first.timestamp), seq: Number(first.seq) }
   }
 
   /** The latest messages of a chat that other people wrote, the newest first, with what a read receipt needs (RF-86). */

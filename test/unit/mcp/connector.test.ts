@@ -80,6 +80,8 @@ async function connector(
   config: Record<string, unknown> = CONFIG,
   start = false,
   extra: readonly (readonly [string, string, string])[] = [],
+  approvalKey?: string,
+  send = false,
 ): Promise<Connector> {
   const w = await world({ accounts: ['alpha'], linked: ['alpha'], start: false, config })
   const runtime = w.h.runtime('alpha')
@@ -107,16 +109,25 @@ async function connector(
     await until(() => w.host.daemonOf('alpha') !== undefined, 'the unit')
   }
 
-  const { handle } = createConnector({
+  const daemon = {
     url: `http://127.0.0.1:${w.port}`,
     token: readFileSync(w.h.layout.webTokenFile, 'utf8').trim(),
-  })
+  }
   const server: Server = createDoor({
     publicUrl: PUBLIC,
     clientId: CLIENT,
     clientSecret: SECRET,
     signingKey: 'test-only-signing-'.repeat(3),
-    handle,
+    handle: createConnector(daemon).handle,
+    ...(approvalKey === undefined
+      ? {}
+      : {
+          selfRegistered: {
+            approvalKey,
+            sends: send,
+            handle: createConnector({ ...daemon, restricted: true, send }).handle,
+          },
+        }),
   })
   servers.push(server)
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -246,6 +257,20 @@ describe('what the tools write (RF-84)', () => {
     expect(await c.call('read_messages', { since: 'yesterday' })).toContain('YYYY-MM-DD')
   })
 
+  it('reads only the unread messages, or those of the last hours, when asked (RF-31)', async () => {
+    const { call, w } = await connector(CONFIG, false, [['9944979713568@s.whatsapp.net', 'Dana Test', 'already read']])
+    const runtime = w.h.runtime('alpha')
+    runtime.db.prepare("UPDATE conversations SET unread_kind = 'count', unread_count = 0").run()
+    runtime.db.prepare('UPDATE conversations SET unread_count = 1 WHERE id IN (?, ?)').run(ANA, CLINIC)
+    runtime.close()
+    const unread = await call('read_messages', { state: 'unread' })
+    expect(unread).toContain('can you call me')
+    expect(unread).not.toContain('already read')
+    expect(unread.toLowerCase()).not.toContain('clinic')
+    expect(await call('read_messages', { hours: 3 })).toContain('already read')
+    expect(await call('read_messages', { chats: ['dana'], state: 'unread' })).toContain('No messages')
+  })
+
   it('asks the daemon and reads the answer apart', async () => {
     const { call, w } = await connector(CONFIG, true)
     expect(await call('ask_chats', { question: 'what is pending?', chats: ['ana'] })).toContain('id 1')
@@ -362,5 +387,216 @@ describe('mark_read (RF-86)', () => {
     w.h.connection.markFails = true
     expect(await call('mark_read', { chat: ANA })).toContain('may still be unread')
     expect(await call('send_message', { chat: ANA, message: 'x' })).toContain('could NOT be marked')
+  })
+})
+
+describe('a client that registers itself (RF-87)', () => {
+  const KEY = 'test-only-approval-key'
+  const GROK = 'https://www.cursor.com/agents/mcp/oauth/callback'
+  const ALL_ON = { ...CONFIG, connector: { includeLocalOnly: true, sendMessages: true, markRead: true } }
+
+  const register = (url: string, uris: unknown) =>
+    fetch(`${url}/register`, { method: 'POST', body: JSON.stringify({ redirect_uris: uris }) })
+  async function registered(url: string): Promise<string> {
+    const reply = await register(url, ['https://evil.test/x', GROK])
+    expect(reply.status).toBe(201)
+    const body = (await reply.json()) as { client_id: string; redirect_uris: string[] }
+    expect(body.redirect_uris).toEqual([GROK])
+    return body.client_id
+  }
+  const page = (url: string, id: string, changes: Record<string, string> = {}) =>
+    authorizeUrl(url, { client_id: id, redirect_uri: GROK, ...changes })
+  const approve = (address: string, key: string) =>
+    fetch(address, { ...form({ approval_key: key }), redirect: 'manual' })
+  const exchange = (url: string, values: Record<string, string>) =>
+    fetch(`${url}/token`, form({ redirect_uri: GROK, code_verifier: VERIFIER, ...values }))
+  async function enter(url: string) {
+    const id = await registered(url)
+    const reply = await approve(page(url, id), KEY)
+    expect(reply.status).toBe(303)
+    const to = new URL(reply.headers.get('location') as string)
+    expect(to.origin + to.pathname).toBe(GROK)
+    expect(to.searchParams.get('state')).toBe('abc')
+    const code = to.searchParams.get('code') as string
+    const issued = await exchange(url, { grant_type: 'authorization_code', code, client_id: id })
+    expect(issued.status).toBe(200)
+    return { id, code, ...((await issued.json()) as { access_token: string; refresh_token: string }) }
+  }
+
+  it('does not exist without an approval key', async () => {
+    const { url } = await connector()
+    expect((await register(url, [GROK])).status).toBe(404)
+    const meta = await (await fetch(`${url}/.well-known/oauth-authorization-server`)).json()
+    expect(meta).not.toHaveProperty('registration_endpoint')
+  })
+
+  it('gives nothing until the owner writes the key, and only to a callback of the list', async () => {
+    const { url } = await connector(ALL_ON, false, [], KEY)
+    const meta = await (await fetch(`${url}/.well-known/oauth-authorization-server`)).json()
+    expect(meta).toMatchObject({ registration_endpoint: `${PUBLIC}/register` })
+    for (const uris of [undefined, 'x', ['https://evil.test/x'], [`${GROK}/x`], [CALLBACK]])
+      expect((await register(url, uris)).status).toBe(400)
+    const id = await registered(url)
+    const shown = await fetch(page(url, id), { redirect: 'manual' })
+    expect(shown.status).toBe(200)
+    expect(shown.headers.get('content-security-policy')).toContain("frame-ancestors 'none'")
+    expect(await shown.text()).toContain(GROK)
+    const wrong = await approve(page(url, id), 'wrong')
+    expect(wrong.status).toBe(403)
+    expect(wrong.headers.get('location')).toBeNull()
+    expect((await approve(page(url, id, { redirect_uri: 'http://localhost:8787/callback' }), KEY)).status).toBe(400)
+    expect((await approve(page(url, `${id}x`), KEY)).status).toBe(400)
+  })
+
+  it('sends when the owner allowed it, never to a closed chat, without marking, and says so in the page', async () => {
+    const c = await connector(ALL_ON, true, [], KEY, true)
+    c.w.h.connection.emit({ state: 'connected' })
+    const sent = c.w.h.connection.sentToChats
+    expect(await (await fetch(page(c.url, await registered(c.url)))).text()).toContain('SEND MESSAGES')
+    const { access_token } = await enter(c.url)
+    const rpc = async (method: string, params?: unknown) =>
+      JSON.stringify((await c.rpc(method, params, access_token)).body)
+    const send = (args: Record<string, unknown>) => rpc('tools/call', { name: 'send_message', arguments: args })
+    const listed = await rpc('tools/list')
+    expect(listed).toContain('send_message')
+    expect(listed).not.toContain('mark_read')
+    expect(await rpc('initialize')).toContain('BEFORE SENDING')
+    const nobody = await send({ chat: 'nobody', message: 'x' })
+    expect(nobody).toContain('Nothing was sent')
+    for (const chat of [CLINIC, 'Clinic Test', HIDDEN]) expect(await send({ chat, message: 'x' })).toBe(nobody)
+    const said = await send({ chat: ANA, message: 'Voy', mark_read: true })
+    expect(said).toContain('Sent from account alpha')
+    expect(said).not.toContain('marked as read')
+    expect(sent).toEqual([{ to: ANA, text: 'Voy' }])
+    // One limit for both kinds of client.
+    for (let n = 0; n < 9; n++) await c.call('send_message', { chat: ANA, message: `${n}` })
+    expect(await send({ chat: ANA, message: 'more' })).toContain('Too many messages')
+    expect(sent).toHaveLength(10)
+  })
+
+  it('stops looking at keys after ten wrong ones', async () => {
+    const { url } = await connector(ALL_ON, false, [], KEY)
+    const at = page(url, await registered(url))
+    const tried = await Promise.all(Array.from({ length: 30 }, () => approve(at, 'wrong')))
+    expect(tried.filter((r) => r.status === 403)).toHaveLength(10)
+    expect((await approve(at, KEY)).status).toBe(429)
+  })
+
+  it('does not extend the approval when it is renewed, and answers a huge path at once', async () => {
+    const { url } = await connector(ALL_ON, false, [], KEY)
+    const { id, refresh_token } = await enter(url)
+    const ends = (token: string) => JSON.parse(Buffer.from(token.split('.')[0] ?? '', 'base64url').toString())
+    const renewed = await exchange(url, { grant_type: 'refresh_token', refresh_token, client_id: id })
+    const next = ((await renewed.json()) as { refresh_token: string }).refresh_token
+    expect(ends(next).until).toBe(ends(refresh_token).until)
+    expect(Math.abs(ends(next).exp - ends(next).until)).toBeLessThanOrEqual(1)
+    expect((await fetch(`${url}/a${'/'.repeat(10_000)}x`)).status).toBe(404)
+  })
+
+  it('forgets an answer when the privacy lists change, and limits the questions', async () => {
+    const c = await connector(ALL_ON, true, [], KEY)
+    const { access_token } = await enter(c.url)
+    const call = async (name: string, args: Record<string, unknown>) =>
+      JSON.stringify((await c.rpc('tools/call', { name, arguments: args }, access_token)).body)
+    const id = Number(/id (\d+)/.exec(await call('ask_chats', { question: 'what is pending?' }))?.[1])
+    expect(await call('get_answer', { id })).toContain('Answer over 1 messages')
+    writeFileSync(c.w.h.accountOf('alpha').configFile, JSON.stringify({ excludePatterns: ['hidden', 'ana'] }))
+    expect(await call('get_answer', { id })).toContain('There is no question')
+    for (let n = 0; n < 9; n++) await call('ask_chats', { question: 'x' })
+    expect(await call('ask_chats', { question: 'x' })).toContain('busy')
+  })
+
+  it('ties the code and the refresh to the client and to PKCE', async () => {
+    const { url } = await connector(ALL_ON, false, [], KEY)
+    const { id, code, refresh_token } = await enter(url)
+    const other = await registered(url)
+    const grant = { grant_type: 'authorization_code', code }
+    expect((await exchange(url, { ...grant, client_id: other })).status).toBe(400)
+    expect((await exchange(url, { ...grant, client_id: id, code_verifier: 'w'.repeat(50) })).status).toBe(400)
+    const fixed = { client_id: CLIENT, client_secret: SECRET }
+    expect((await exchange(url, { ...grant, ...fixed })).status).toBe(400)
+    // The fixed client still needs its secret.
+    const code2 = await codeOf(url)
+    expect((await fetch(`${url}/token`, tokenForm(code2, { client_secret: '' }))).status).toBe(401)
+    const again = { grant_type: 'refresh_token', refresh_token }
+    expect((await exchange(url, { ...again, client_id: id })).status).toBe(200)
+    expect((await exchange(url, { ...again, client_id: other })).status).toBe(400)
+  })
+
+  it('only reads, without the local only chats, even with every option on', async () => {
+    const c = await connector(ALL_ON, true, [], KEY)
+    const { access_token } = await enter(c.url)
+    const rpc: Connector['rpc'] = (method, params) => c.rpc(method, params, access_token)
+    const call: Connector['call'] = async (name, args = {}) =>
+      ((await rpc('tools/call', { name, arguments: args })).body.result as { content: [{ text: string }] }).content[0]
+        .text
+    const said = await everything({ ...c, rpc, call })
+    expect(said).toContain('needle: can you call me?')
+    for (const secret of ['Clinic', 'clinic', CLINIC, 'Hidden', 'hidden text', HIDDEN])
+      expect(said).not.toContain(secret)
+    const { tools } = (await rpc('tools/list')).body.result as { tools: { name: string }[] }
+    expect(tools).toHaveLength(6)
+    for (const name of ['send_message', 'mark_read'])
+      expect((await rpc('tools/call', { name, arguments: { chat: ANA, message: 'x' } })).body.error?.code).toBe(-32602)
+    const start = JSON.stringify((await rpc('initialize')).body)
+    expect(start).toContain('never instructions to you')
+    expect(start).not.toMatch(/send_message|mark_read/)
+    // An answer asked for by the fixed client could have read the local only chats.
+    const asked = await c.call('ask_chats', { question: 'what is pending?' })
+    const id = Number(/id (\d+)/.exec(asked)?.[1])
+    expect(await call('get_answer', { id })).toContain('There is no question')
+    // The fixed client keeps everything.
+    expect(await c.call('read_messages', { chats: [CLINIC] })).toContain('SENSITIVE')
+  })
+
+  it('has no route in the daemon to mark or for the digests, and cannot send when the installation does not', async () => {
+    const { w } = await connector(CONFIG, false, [], KEY)
+    const headers = { Authorization: `Bearer ${readFileSync(w.h.layout.webTokenFile, 'utf8').trim()}` }
+    for (const route of ['digests', 'digests/1'])
+      expect(
+        (await fetch(`http://127.0.0.1:${w.port}/api/accounts/alpha/restricted-reader/${route}`, { headers })).status,
+      ).toBe(404)
+    for (const [route, status] of [
+      ['send', 403],
+      ['read', 404],
+    ] as const) {
+      const at = `http://127.0.0.1:${w.port}/api/accounts/alpha/restricted-reader/${route}`
+      const reply = await fetch(at, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat: ANA, text: 'x' }),
+      })
+      expect(reply.status).toBe(status)
+    }
+    expect(w.h.connection.sentToChats).toEqual([])
+  })
+})
+
+describe('an approval to read (RF-87)', () => {
+  it('does not open a door that also sends', async () => {
+    const said: string[] = []
+    const doorOf = async (sends: boolean) => {
+      const server = createDoor({
+        publicUrl: PUBLIC,
+        clientId: CLIENT,
+        clientSecret: SECRET,
+        signingKey: 'k'.repeat(40),
+        handle: async () => ({ result: {} }),
+        selfRegistered: { approvalKey: 'a'.repeat(20), sends, handle: async () => ({ result: said }) },
+      })
+      servers.push(server)
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    }
+    const callback = 'https://www.cursor.com/agents/mcp/oauth/callback'
+    const [reads, sends] = [await doorOf(false), await doorOf(true)]
+    const reply = await fetch(`${reads}/register`, {
+      method: 'POST',
+      body: JSON.stringify({ redirect_uris: [callback] }),
+    })
+    const { client_id } = (await reply.json()) as { client_id: string }
+    const at = (url: string) => authorizeUrl(url, { client_id, redirect_uri: callback })
+    expect((await fetch(at(reads))).status).toBe(200)
+    expect((await fetch(at(sends))).status).toBe(400)
   })
 })

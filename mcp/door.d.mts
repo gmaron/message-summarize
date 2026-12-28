@@ -7,5 +7,10 @@ export interface DoorOptions {
   readonly signingKey: string
   readonly log?: boolean
   handle(method: string, params?: unknown): Promise<object>
+  readonly selfRegistered?: {
+    readonly approvalKey: string
+    readonly sends?: boolean
+    handle(method: string, params?: unknown): Promise<object>
+  }
 }
 export function createDoor(options: DoorOptions): Server
