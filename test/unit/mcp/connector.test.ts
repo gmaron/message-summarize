@@ -257,6 +257,20 @@ describe('what the tools write (RF-84)', () => {
     expect(await c.call('read_messages', { since: 'yesterday' })).toContain('YYYY-MM-DD')
   })
 
+  it('reads only the unread messages, or those of the last hours, when asked (RF-31)', async () => {
+    const { call, w } = await connector(CONFIG, false, [['9944979713568@s.whatsapp.net', 'Dana Test', 'already read']])
+    const runtime = w.h.runtime('alpha')
+    runtime.db.prepare("UPDATE conversations SET unread_kind = 'count', unread_count = 0").run()
+    runtime.db.prepare('UPDATE conversations SET unread_count = 1 WHERE id IN (?, ?)').run(ANA, CLINIC)
+    runtime.close()
+    const unread = await call('read_messages', { state: 'unread' })
+    expect(unread).toContain('can you call me')
+    expect(unread).not.toContain('already read')
+    expect(unread.toLowerCase()).not.toContain('clinic')
+    expect(await call('read_messages', { hours: 3 })).toContain('already read')
+    expect(await call('read_messages', { chats: ['dana'], state: 'unread' })).toContain('No messages')
+  })
+
   it('asks the daemon and reads the answer apart', async () => {
     const { call, w } = await connector(CONFIG, true)
     expect(await call('ask_chats', { question: 'what is pending?', chats: ['ana'] })).toContain('id 1')

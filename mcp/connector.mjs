@@ -225,6 +225,7 @@ export function createConnector(options) {
   const int = (description, minimum, maximum) => ({ type: 'integer', minimum, maximum, description })
   const ACCOUNT = { account: text('Id of the account. Default: the connected one.') }
   const RANGE = {
+    hours: int('Only the last N hours, for "the last 3 hours". Not together with days or since.', 1, 8760),
     days: int('Only the last N days. Not together with since.', 1, 3650),
     since: text('From this local date (YYYY-MM-DD) or date and time (YYYY-MM-DDTHH:MM).'),
     until: text('Until this local date (the whole day included) or date and time.'),
@@ -276,9 +277,15 @@ export function createConnector(options) {
     tool(
       'read_messages',
       'Read messages',
-      'The literal messages of one or more chats: who, when, what they reply to and the transcript of the audios. With since or days it reads from the oldest on; otherwise it starts with the newest and each page goes further back. Long results come in pages.',
+      'The literal messages of one or more chats: who, when, what they reply to and the transcript of the audios. With since, days, hours or state unread it reads from the oldest on; otherwise it starts with the newest and each page goes further back. Long results come in pages.',
       {
         ...CHATS,
+        state: {
+          type: 'string',
+          enum: ['all', 'unread'],
+          description:
+            'unread: only what the owner has not read yet, of every chat or of the given ones; no need to list the chats first. Default all.',
+        },
         ...RANGE,
         order: { type: 'string', enum: ['oldest', 'newest'], description: 'Which end the first page starts from.' },
         limit: int('The most messages of a page. Default 300.', 1, 600),
@@ -365,6 +372,7 @@ export function createConnector(options) {
   function rangeQuery(args) {
     const q = new URLSearchParams()
     if (args.since !== undefined) q.set('since', String(args.since))
+    else if (args.hours !== undefined) q.set('hours', String(args.hours))
     else if (args.days !== undefined) q.set('days', String(args.days))
     if (args.until !== undefined) q.set('until', String(args.until))
     return q
@@ -409,7 +417,9 @@ export function createConnector(options) {
     const account = await accountOf(args.account)
     const q = rangeQuery(args)
     for (const id of await chatIds(account, args.chats)) q.append('chat', id)
-    q.set('order', args.order ?? (args.since !== undefined || args.days !== undefined ? 'oldest' : 'newest'))
+    if (args.state) q.set('state', String(args.state))
+    const forward = args.state === 'unread' || [args.since, args.days, args.hours].some((v) => v !== undefined)
+    q.set('order', args.order ?? (forward ? 'oldest' : 'newest'))
     q.set('limit', String(Math.min(600, args.limit ?? 300)))
     q.set('maxChars', '60000')
     if (args.cursor) q.set('cursor', String(args.cursor))

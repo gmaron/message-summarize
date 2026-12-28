@@ -30,6 +30,7 @@ export interface ReaderRoutesSource extends AccountRoutesSource {
 }
 
 const DAY_MS = 86_400_000
+const HOUR_MS = 3_600_000
 /** The most chats a request can name. */
 const MAX_CHATS = 20
 const CHAT_STATES = ['all', 'unread', 'unanswered'] as const
@@ -292,14 +293,26 @@ function routesOf(source: ReaderRoutesSource, restricted: boolean, sends: Map<st
         const maxChars = intParam(query, 'maxChars', 60_000, 1_000, 120_000)
         const order = query.get('order') ?? 'oldest'
         if (order !== 'oldest' && order !== 'newest') throw new HttpError(400, 'invalidRequest')
+        const state = query.get('state') ?? 'all'
+        if (state !== 'all' && state !== 'unread') throw new HttpError(400, 'invalidRequest')
         const after = cursorParam(query)
         const config = await configOf(id)
         const range = rangeParam(query, config.timezone)
         const found = await withDatabase(id, (db) => {
           const chats = chosen(openChats(db, id, config), query.getAll('chat'))
-          const rows = new SqliteMessageReader(db).messages(
+          const reader = new SqliteMessageReader(db)
+          const starts = chats.flatMap((chat) => {
+            const start = state === 'unread' ? reader.unreadStart(chat.id, chat.unread) : null
+            return start === null ? [] : [{ chat: chat.id, ...start }]
+          })
+          const rows = reader.messages(
             { chats: chats.map((chat) => chat.id), ...range },
-            { newestFirst: order === 'newest', limit: limit + 1, ...(after === undefined ? {} : { after }) },
+            {
+              newestFirst: order === 'newest',
+              limit: limit + 1,
+              ...(after === undefined ? {} : { after }),
+              ...(state === 'unread' ? { starts } : {}),
+            },
           )
           // The page ends at `limit` messages or before `maxChars` characters, but it always has at least one message.
           let chars = 0
@@ -622,7 +635,7 @@ function intParam(query: URLSearchParams, name: string, fallback: number, min: n
   return Math.min(max, Math.max(min, Number(value)))
 }
 
-/** `days` back from now, or `since` and `until` as local dates of the account (a date alone as `until` is that whole day). */
+/** `hours` or `days` back from now, or `since` and `until` as local dates of the account (a date alone as `until` is that whole day). */
 function rangeParam(query: URLSearchParams, timezone: string): { since: number; until: number; bounded: boolean } {
   const local = (name: string, edge: 'start' | 'end'): number | null => {
     const value = query.get(name)
@@ -633,7 +646,10 @@ function rangeParam(query: URLSearchParams, timezone: string): { since: number; 
   }
   const days = query.get('days')
   if (days !== null && !/^\d{1,4}$/.test(days)) throw new HttpError(400, 'invalidRequest')
-  const since = local('since', 'start') ?? (days === null ? null : Date.now() - Number(days) * DAY_MS)
+  const hours = query.get('hours')
+  if (hours !== null && !/^\d{1,4}$/.test(hours)) throw new HttpError(400, 'invalidRequest')
+  const back = hours !== null ? Number(hours) * HOUR_MS : days !== null ? Number(days) * DAY_MS : null
+  const since = local('since', 'start') ?? (back === null ? null : Date.now() - back)
   const until = local('until', 'end')
   return { since: since ?? 0, until: until ?? Number.MAX_SAFE_INTEGER, bounded: since !== null || until !== null }
 }
